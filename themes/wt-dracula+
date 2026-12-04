@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: Dracula+
+background = #212121
+foreground = #F8F8F2
+cursor-color = #ECEFF4
+selection-background = #F8F8F2
+palette = 0=#21222C
+palette = 1=#FF5555
+palette = 2=#50FA7B
+palette = 3=#FFCB6B
+palette = 4=#82AAFF
+palette = 5=#C792EA
+palette = 6=#8BE9FD
+palette = 7=#F8F8F2
+palette = 8=#545454
+palette = 9=#FF6E6E
+palette = 10=#69FF94
+palette = 11=#FFCB6B
+palette = 12=#D6ACFF
+palette = 13=#FF92DF
+palette = 14=#A4FFFF
+palette = 15=#F8F8F2

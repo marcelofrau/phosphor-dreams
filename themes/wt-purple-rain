@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: Purple Rain
+background = #21084A
+foreground = #FFFBF6
+cursor-color = #FF271D
+selection-background = #287691
+palette = 0=#000000
+palette = 1=#FF260E
+palette = 2=#9BE205
+palette = 3=#FFC400
+palette = 4=#00A2FA
+palette = 5=#815BB5
+palette = 6=#00DEEF
+palette = 7=#FFFFFF
+palette = 8=#565656
+palette = 9=#FF4250
+palette = 10=#B8E36E
+palette = 11=#FFD852
+palette = 12=#00A6FF
+palette = 13=#AC7BF0
+palette = 14=#74FDF3
+palette = 15=#FFFFFF

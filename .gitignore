@@ -1,0 +1,6 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.tmp
+/tools/shader-preview/frames/
+/tools/shader-preview/out/

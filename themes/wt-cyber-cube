@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: Cyber Cube
+background = #161C2B
+foreground = #A4B1CD
+cursor-color = #C5D1EB
+selection-background = #C5D1EB
+palette = 0=#141D2B
+palette = 1=#FF3E3E
+palette = 2=#9FEF00
+palette = 3=#FFAF00
+palette = 4=#2E6CFF
+palette = 5=#9F00FF
+palette = 6=#2DE2B2
+palette = 7=#D5E0FF
+palette = 8=#767676
+palette = 9=#FF8484
+palette = 10=#C5F467
+palette = 11=#FFCC5C
+palette = 12=#5CB2FF
+palette = 13=#CF8DFB
+palette = 14=#5CECC6
+palette = 15=#D5DAFF

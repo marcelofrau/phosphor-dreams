@@ -1,0 +1,155 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>shader-preview</title>
+<style>html,body{margin:0;background:#000;overflow:hidden}canvas{display:block}</style>
+<canvas id="c" width="1280" height="720"></canvas>
+<script>
+// Minimal Ghostty/Noctty shader harness (WebGL2).
+// Query: shader=<name> theme=<name> t=<seconds> cc=<seconds since the cursor moved>
+//        w=1280 h=720 live=1 (animate in real time instead of rendering one frame at t)
+const q = new URLSearchParams(location.search);
+const shaderName = q.get('shader') || 'trail-synthwave';
+const themeName = q.get('theme') || 'wt-cobalt-neon';
+const W = +(q.get('w') || 1280), H = +(q.get('h') || 720);
+const T = parseFloat(q.get('t') || '3');
+const CC = parseFloat(q.get('cc') || '0.12');
+const live = q.get('live') === '1';
+const cv = document.getElementById('c'); cv.width = W; cv.height = H;
+
+const hex = s => { const n = parseInt(s.replace('#', ''), 16); return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255]; };
+
+async function loadTheme(name) {
+  const t = { background: '#142838', foreground: '#8FF586', 'cursor-color': '#C4206F', palette: [] };
+  const txt = await (await fetch('../../themes/' + encodeURIComponent(name))).text();
+  for (const line of txt.split(/\r?\n/)) {
+    const m = line.match(/^\s*([a-z-]+)\s*=\s*(.+?)\s*$/);
+    if (!m) continue;
+    if (m[1] === 'palette') { const p = m[2].match(/^(\d+)=(#[0-9a-fA-F]{6})/); if (p) t.palette[+p[1]] = p[2]; }
+    else t[m[1]] = m[2];
+  }
+  return t;
+}
+
+// Fake terminal frame drawn with canvas 2D; becomes iChannel0.
+function drawTerminal(theme) {
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  const P = i => theme.palette[i] || theme.foreground;
+  g.fillStyle = theme.background; g.fillRect(0, 0, W, H);
+  const fs = 22, lh = 31, pad = 28;
+  g.font = `${fs}px "Cascadia Mono","FantasqueSansM Nerd Font","Consolas","DejaVu Sans Mono",monospace`;
+  g.textBaseline = 'middle';
+  const cw = g.measureText('M').width;
+  const lines = [
+    [[P(2), 'user'], [theme.foreground, '@'], [P(6), 'phosphor '], [P(4), '~/projects/phosphor-dreams '], [P(5), 'main ']],
+    [[P(3), '$ '], [theme.foreground, 'ls -la']],
+    [[P(4), 'drwxr-xr-x '], [P(4), 'shaders/   '], [P(4), 'themes/   '], [P(4), 'tests/']],
+    [[P(2), '-rwxr-xr-x '], [P(2), 'install.ps1   '], [theme.foreground, 'config.ghostty   README.md']],
+    [[theme.foreground, 'LICENSE  noctty_config.py  requirements.txt']],
+    [],
+    [[P(2), 'user'], [theme.foreground, '@'], [P(6), 'phosphor '], [P(4), '~/projects/phosphor-dreams '], [P(5), 'main ']],
+    [[P(3), '$ '], [theme.foreground, 'git status -sb']],
+    [[theme.foreground, '## main...origin/main']],
+    [[P(1), ' M '], [theme.foreground, 'shaders/trail-synthwave.glsl']],
+    [[P(2), '?? '], [theme.foreground, 'docs/screenshots/']],
+    [],
+    [[P(2), 'user'], [theme.foreground, '@'], [P(6), 'phosphor '], [P(4), '~/projects/phosphor-dreams '], [P(5), 'main ']],
+    [[P(3), '$ '], [theme.foreground, 'git log --oneline -3']],
+    [[P(3), 'a1b2c3d '], [theme.foreground, 'shaders: add flying toasters']],
+    [[P(3), '9f8e7d6 '], [theme.foreground, 'themes: import 52 schemes']],
+    [[P(3), '5c4b3a2 '], [theme.foreground, 'installer: back up before writing']],
+    [],
+    [[P(2), 'user'], [theme.foreground, '@'], [P(6), 'phosphor '], [P(4), '~/projects/phosphor-dreams '], [P(5), 'main ']],
+    [[P(3), '$ ']],
+  ];
+  let row = 0, endCol = 0;
+  for (const segs of lines) {
+    let col = 0;
+    for (const [color, text] of segs) { g.fillStyle = color; g.fillText(text, pad + col * cw, pad + row * lh + lh / 2); col += text.length; }
+    endCol = col; row++;
+  }
+  const cur = { x: pad + endCol * cw, top: pad + (row - 1) * lh, w: cw, h: lh };
+  const prev = { x: pad + 2 * cw, top: pad + 12 * lh, w: cw, h: lh };
+  g.fillStyle = theme['cursor-color'] || theme.foreground; g.fillRect(cur.x, cur.top, cur.w, cur.h);
+  return { canvas: c, cur, prev };
+}
+
+function compile(gl, type, src) {
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+
+const PRELUDE = `#version 300 es
+precision highp float; precision highp int;
+uniform vec3 iResolution; uniform float iTime; uniform float iTimeDelta; uniform int iFrame;
+uniform vec4 iMouse; uniform vec4 iDate; uniform sampler2D iChannel0; uniform vec3 iChannelResolution[4];
+uniform vec4 iCurrentCursor; uniform vec4 iPreviousCursor;
+uniform vec4 iCurrentCursorColor; uniform vec4 iPreviousCursorColor;
+uniform int iCurrentCursorStyle; uniform int iPreviousCursorStyle; uniform int iCursorVisible;
+uniform float iTimeCursorChange; uniform float iTimeFocus; uniform int iFocus;
+uniform vec4 iBackgroundColor; uniform vec4 iForegroundColor;
+uniform vec4 iCursorColor; uniform vec4 iCursorText;
+uniform vec4 iSelectionForegroundColor; uniform vec4 iSelectionBackgroundColor;
+const int CURSORSTYLE_BLOCK = 0; const int CURSORSTYLE_BLOCK_HOLLOW = 1; const int CURSORSTYLE_BAR = 2;
+const int CURSORSTYLE_UNDERLINE = 3; const int CURSORSTYLE_LOCK = 4;
+#line 1
+`;
+const EPILOGUE = `
+out vec4 _out;
+// Ghostty samples iChannel0 as linear light and encodes the result as sRGB; mimic that.
+vec3 toSRGB(vec3 c) { c = clamp(c, 0.0, 1.0); return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
+void main() { vec4 o; mainImage(o, gl_FragCoord.xy); _out = vec4(toSRGB(o.rgb), 1.0); }
+`;
+
+(async () => {
+  try {
+    const theme = await loadTheme(themeName);
+    try { await document.fonts.load('22px "FantasqueSansM Nerd Font"'); } catch (e) {}
+    const term = drawTerminal(theme);
+    const gl = cv.getContext('webgl2', { preserveDrawingBuffer: true, alpha: false });
+    if (!gl) throw new Error('WebGL2 not available');
+    const frag = await (await fetch('../../shaders/' + shaderName + '.glsl')).text();
+    const vs = compile(gl, gl.VERTEX_SHADER, `#version 300 es
+in vec2 p; void main(){ gl_Position = vec4(p, 0., 1.); }`);
+    const fs = compile(gl, gl.FRAGMENT_SHADER, PRELUDE + frag + EPILOGUE);
+    const prog = gl.createProgram(); gl.attachShader(prog, vs); gl.attachShader(prog, fs); gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+    gl.useProgram(prog);
+    const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(prog, 'p'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, term.canvas);
+    for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.LINEAR);
+    for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE);
+    const U = n => gl.getUniformLocation(prog, n);
+    // Ghostty cursor rect: x, y of the top-left corner with y pointing up, then width and height.
+    const rect = r => [r.x, H - r.top, r.w, r.h];
+    const bg = [...hex(theme.background), 1], fg = [...hex(theme.foreground), 1], cc = [...hex(theme['cursor-color'] || theme.foreground), 1];
+    gl.uniform1i(U('iChannel0'), 0);
+    gl.uniform3f(U('iResolution'), W, H, 1);
+    gl.uniform4fv(U('iCurrentCursor'), rect(term.cur));
+    gl.uniform4fv(U('iPreviousCursor'), rect(term.prev));
+    gl.uniform4fv(U('iCurrentCursorColor'), cc); gl.uniform4fv(U('iPreviousCursorColor'), cc);
+    gl.uniform4fv(U('iCursorColor'), cc);
+    gl.uniform4fv(U('iBackgroundColor'), bg); gl.uniform4fv(U('iForegroundColor'), fg);
+    gl.uniform1i(U('iCurrentCursorStyle'), 0); gl.uniform1i(U('iPreviousCursorStyle'), 0);
+    gl.uniform1i(U('iCursorVisible'), 1); gl.uniform1i(U('iFocus'), 1);
+    gl.viewport(0, 0, W, H);
+    const draw = t => {
+      gl.uniform1f(U('iTime'), t);
+      gl.uniform1f(U('iTimeCursorChange'), Math.max(0, t - CC));
+      gl.uniform1f(U('iTimeFocus'), 0);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    };
+    if (live) { const t0 = performance.now(); const loop = () => { draw(T + (performance.now() - t0) / 1000); requestAnimationFrame(loop); }; loop(); }
+    else draw(T);
+    document.title = 'ready';
+  } catch (e) {
+    document.title = 'error';
+    document.body.insertAdjacentHTML('beforeend', '<pre style="color:#f66;position:fixed;top:0;left:0;margin:8px">' + String(e.message).replace(/</g, '&lt;') + '</pre>');
+  }
+})();
+</script>

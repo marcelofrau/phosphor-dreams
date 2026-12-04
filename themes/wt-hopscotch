@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: Hopscotch
+background = #322931
+foreground = #B9B5B8
+cursor-color = #B9B5B8
+selection-background = #5C545B
+palette = 0=#322931
+palette = 1=#DD464C
+palette = 2=#8FC13E
+palette = 3=#FDCC59
+palette = 4=#1290BF
+palette = 5=#C85E7C
+palette = 6=#149B93
+palette = 7=#B9B5B8
+palette = 8=#797379
+palette = 9=#FD8B19
+palette = 10=#433B42
+palette = 11=#5C545B
+palette = 12=#989498
+palette = 13=#D5D3D5
+palette = 14=#B33508
+palette = 15=#FFFFFF

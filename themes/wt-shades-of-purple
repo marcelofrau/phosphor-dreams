@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: shades-of-purple
+background = #1E1D40
+foreground = #FFFFFF
+cursor-color = #FAD000
+selection-background = #B362FF
+palette = 0=#000000
+palette = 1=#D90429
+palette = 2=#3AD900
+palette = 3=#FFE700
+palette = 4=#6943FF
+palette = 5=#FF2C70
+palette = 6=#00C5C7
+palette = 7=#C7C7C7
+palette = 8=#686868
+palette = 9=#F92A1C
+palette = 10=#43D426
+palette = 11=#F1D000
+palette = 12=#6871FF
+palette = 13=#FF77FF
+palette = 14=#79E8FB
+palette = 15=#FFFFFF

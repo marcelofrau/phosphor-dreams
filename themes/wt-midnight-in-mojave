@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: midnight-in-mojave
+background = #1E1E1E
+foreground = #FFFFFF
+cursor-color = #32D74B
+selection-background = #4A504D
+palette = 0=#1E1E1E
+palette = 1=#FF453A
+palette = 2=#32D74B
+palette = 3=#FFD60A
+palette = 4=#0A84FF
+palette = 5=#BF5AF2
+palette = 6=#5AC8FA
+palette = 7=#FFFFFF
+palette = 8=#1E1E1E
+palette = 9=#FF453A
+palette = 10=#32D74B
+palette = 11=#FFD60A
+palette = 12=#0A84FF
+palette = 13=#BF5AF2
+palette = 14=#5AC8FA
+palette = 15=#FFFFFF

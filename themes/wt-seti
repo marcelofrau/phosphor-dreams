@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: Seti
+background = #111213
+foreground = #CACECD
+cursor-color = #E3BF21
+selection-background = #303233
+palette = 0=#323232
+palette = 1=#C22832
+palette = 2=#8EC43D
+palette = 3=#E0C64F
+palette = 4=#43A5D5
+palette = 5=#8B57B5
+palette = 6=#8EC43D
+palette = 7=#EEEEEE
+palette = 8=#323232
+palette = 9=#C22832
+palette = 10=#8EC43D
+palette = 11=#E0C64F
+palette = 12=#43A5D5
+palette = 13=#8B57B5
+palette = 14=#8EC43D
+palette = 15=#FFFFFF

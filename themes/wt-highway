@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: Highway
+background = #222225
+foreground = #EDEDED
+cursor-color = #E0D9B9
+selection-background = #384564
+palette = 0=#000000
+palette = 1=#D00E18
+palette = 2=#138034
+palette = 3=#FFCB3E
+palette = 4=#006BB3
+palette = 5=#6B2775
+palette = 6=#384564
+palette = 7=#EDEDED
+palette = 8=#5D504A
+palette = 9=#F07E18
+palette = 10=#B1D130
+palette = 11=#FFF120
+palette = 12=#4FC2FD
+palette = 13=#DE0071
+palette = 14=#5D504A
+palette = 15=#FFFFFF

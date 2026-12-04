@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: Flat
+background = #002240
+foreground = #2CC55D
+cursor-color = #E5BE0C
+selection-background = #792B9C
+palette = 0=#222D3F
+palette = 1=#A82320
+palette = 2=#32A548
+palette = 3=#E58D11
+palette = 4=#3167AC
+palette = 5=#781AA0
+palette = 6=#2C9370
+palette = 7=#B0B6BA
+palette = 8=#212C3C
+palette = 9=#D4312E
+palette = 10=#2D9440
+palette = 11=#E5BE0C
+palette = 12=#3C7DD2
+palette = 13=#8230A7
+palette = 14=#35B387
+palette = 15=#E7ECED

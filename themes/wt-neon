@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: Neon
+background = #14161A
+foreground = #00FFFC
+cursor-color = #C7C7C7
+selection-background = #0013FF
+palette = 0=#000000
+palette = 1=#FF3045
+palette = 2=#5FFA74
+palette = 3=#FFFC7E
+palette = 4=#0208CB
+palette = 5=#F924E7
+palette = 6=#00FFFC
+palette = 7=#C7C7C7
+palette = 8=#686868
+palette = 9=#FF5A5A
+palette = 10=#75FF88
+palette = 11=#FFFD96
+palette = 12=#3C40CB
+palette = 13=#F15BE5
+palette = 14=#88FFFE
+palette = 15=#FFFFFF

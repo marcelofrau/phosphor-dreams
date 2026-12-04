@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: Night City
+background = #090819
+foreground = #6600FF
+cursor-color = #00FFFF
+selection-background = #4A7AFF
+palette = 0=#283034
+palette = 1=#FF0000
+palette = 2=#00FF80
+palette = 3=#FFD400
+palette = 4=#E388FF
+palette = 5=#9900FF
+palette = 6=#00E5FF
+palette = 7=#6600FF
+palette = 8=#FF1998
+palette = 9=#FF006E
+palette = 10=#83FF52
+palette = 11=#E5FF00
+palette = 12=#42C6FF
+palette = 13=#FF2AFC
+palette = 14=#3DD8FF
+palette = 15=#F4F6F9

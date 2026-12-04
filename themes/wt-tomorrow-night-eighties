@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: Tomorrow Night Eighties
+background = #2D2D2D
+foreground = #CCCCCC
+cursor-color = #CCCCCC
+selection-background = #515151
+palette = 0=#000000
+palette = 1=#F2777A
+palette = 2=#99CC99
+palette = 3=#FFCC66
+palette = 4=#6699CC
+palette = 5=#CC99CC
+palette = 6=#66CCCC
+palette = 7=#FFFFFF
+palette = 8=#000000
+palette = 9=#F2777A
+palette = 10=#99CC99
+palette = 11=#FFCC66
+palette = 12=#6699CC
+palette = 13=#CC99CC
+palette = 14=#66CCCC
+palette = 15=#FFFFFF

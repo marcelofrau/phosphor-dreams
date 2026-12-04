@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: Mathias
+background = #000000
+foreground = #BBBBBB
+cursor-color = #BBBBBB
+selection-background = #555555
+palette = 0=#000000
+palette = 1=#E52222
+palette = 2=#A6E32D
+palette = 3=#FC951E
+palette = 4=#C48DFF
+palette = 5=#FA2573
+palette = 6=#67D9F0
+palette = 7=#F2F2F2
+palette = 8=#555555
+palette = 9=#FF5555
+palette = 10=#55FF55
+palette = 11=#FFFF55
+palette = 12=#5555FF
+palette = 13=#FF55FF
+palette = 14=#55FFFF
+palette = 15=#FFFFFF

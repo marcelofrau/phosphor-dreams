@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: DjangoRebornAgain
+background = #051F14
+foreground = #DADEDC
+cursor-color = #FFCC00
+selection-background = #203727
+palette = 0=#000000
+palette = 1=#FD6209
+palette = 2=#41A83E
+palette = 3=#FFE862
+palette = 4=#245032
+palette = 5=#F8F8F8
+palette = 6=#9DF39F
+palette = 7=#FFFFFF
+palette = 8=#323232
+palette = 9=#FF943B
+palette = 10=#73DA70
+palette = 11=#FFFF94
+palette = 12=#568264
+palette = 13=#FFFFFF
+palette = 14=#CFFFD1
+palette = 15=#FFFFFF

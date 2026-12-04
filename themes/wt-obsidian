@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: Obsidian
+background = #283033
+foreground = #CDCDCD
+cursor-color = #C0CAD0
+selection-background = #3E4C4F
+palette = 0=#000000
+palette = 1=#A60001
+palette = 2=#00BB00
+palette = 3=#FECD22
+palette = 4=#3A9BDB
+palette = 5=#BB00BB
+palette = 6=#00BBBB
+palette = 7=#BBBBBB
+palette = 8=#555555
+palette = 9=#FF0003
+palette = 10=#93C863
+palette = 11=#FEF874
+palette = 12=#A1D7FF
+palette = 13=#FF55FF
+palette = 14=#55FFFF
+palette = 15=#FFFFFF

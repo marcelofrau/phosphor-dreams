@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: Japanesque
+background = #1E1E1E
+foreground = #F7F6EC
+cursor-color = #EDCF4F
+selection-background = #175877
+palette = 0=#343935
+palette = 1=#CF3F61
+palette = 2=#7BB75B
+palette = 3=#E9B32A
+palette = 4=#4C9AD4
+palette = 5=#A57FC4
+palette = 6=#389AAD
+palette = 7=#FAFAF6
+palette = 8=#595B59
+palette = 9=#D18FA6
+palette = 10=#767F2C
+palette = 11=#78592F
+palette = 12=#135979
+palette = 13=#604291
+palette = 14=#76BBCA
+palette = 15=#B2B5AE

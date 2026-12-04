@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: Paraiso Dark
+background = #2F1E2E
+foreground = #A39E9B
+cursor-color = #A39E9B
+selection-background = #4F424C
+palette = 0=#2F1E2E
+palette = 1=#EF6155
+palette = 2=#48B685
+palette = 3=#FEC418
+palette = 4=#06B6EF
+palette = 5=#815BA4
+palette = 6=#5BC4BF
+palette = 7=#A39E9B
+palette = 8=#776E71
+palette = 9=#EF6155
+palette = 10=#48B685
+palette = 11=#FEC418
+palette = 12=#06B6EF
+palette = 13=#815BA4
+palette = 14=#5BC4BF
+palette = 15=#E7E9DB

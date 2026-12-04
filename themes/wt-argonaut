@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: Argonaut
+background = #0E1019
+foreground = #FFFAF4
+cursor-color = #FF0018
+selection-background = #002A3B
+palette = 0=#232323
+palette = 1=#FF000F
+palette = 2=#8CE10B
+palette = 3=#FFB900
+palette = 4=#008DF8
+palette = 5=#6D43A6
+palette = 6=#00D8EB
+palette = 7=#FFFFFF
+palette = 8=#444444
+palette = 9=#FF2740
+palette = 10=#ABE15B
+palette = 11=#FFD242
+palette = 12=#0092FF
+palette = 13=#9A5FEB
+palette = 14=#67FFF0
+palette = 15=#FFFFFF

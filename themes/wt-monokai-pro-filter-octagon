@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: Monokai Pro (Filter Octagon)
+background = #282A3A
+foreground = #EAF2F1
+cursor-color = #FFFFFF
+selection-background = #FFFFFF
+palette = 0=#000000
+palette = 1=#D81E00
+palette = 2=#5EA702
+palette = 3=#CFAE00
+palette = 4=#427AB3
+palette = 5=#89658E
+palette = 6=#00A7AA
+palette = 7=#DBDED8
+palette = 8=#686A66
+palette = 9=#F54235
+palette = 10=#99E343
+palette = 11=#FDEB61
+palette = 12=#84B0D8
+palette = 13=#BC94B7
+palette = 14=#37E6E8
+palette = 15=#F1F1F0

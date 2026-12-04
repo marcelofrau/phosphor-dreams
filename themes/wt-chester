@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: Chester
+background = #2C3643
+foreground = #FFFFFF
+cursor-color = #B4B1B1
+selection-background = #67747C
+palette = 0=#080200
+palette = 1=#FA5E5B
+palette = 2=#16C98D
+palette = 3=#FFC83F
+palette = 4=#288AD6
+palette = 5=#D34590
+palette = 6=#28DDDE
+palette = 7=#E7E7E7
+palette = 8=#6F6B68
+palette = 9=#FA5E5B
+palette = 10=#16C98D
+palette = 11=#FEEF6D
+palette = 12=#278AD6
+palette = 13=#D34590
+palette = 14=#27DEDE
+palette = 15=#FFFFFF

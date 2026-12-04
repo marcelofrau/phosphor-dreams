@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: arcoiris
+background = #201F1E
+foreground = #EEE4D9
+cursor-color = #7A1C1C
+selection-background = #25524A
+palette = 0=#333333
+palette = 1=#DA2700
+palette = 2=#12C258
+palette = 3=#FFC656
+palette = 4=#518BFC
+palette = 5=#E37BD9
+palette = 6=#63FAD5
+palette = 7=#BAB2B2
+palette = 8=#777777
+palette = 9=#FFB9B9
+palette = 10=#E3F6AA
+palette = 11=#FFDDAA
+palette = 12=#B3E8F3
+palette = 13=#CBBAF9
+palette = 14=#BCFFC7
+palette = 15=#EFEFEF

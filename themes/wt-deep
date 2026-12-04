@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: deep
+background = #090909
+foreground = #CDCDCD
+cursor-color = #D0D0D0
+selection-background = #780002
+palette = 0=#000000
+palette = 1=#D70005
+palette = 2=#1CD915
+palette = 3=#D9BD26
+palette = 4=#5665FF
+palette = 5=#B052DA
+palette = 6=#50D2DA
+palette = 7=#E0E0E0
+palette = 8=#535353
+palette = 9=#FB0007
+palette = 10=#22FF18
+palette = 11=#FEDC2B
+palette = 12=#9FA9FF
+palette = 13=#E09AFF
+palette = 14=#8DF9FF
+palette = 15=#FFFFFF

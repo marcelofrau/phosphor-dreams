@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: Framer
+background = #111111
+foreground = #777777
+cursor-color = #FCDC08
+selection-background = #666666
+palette = 0=#141414
+palette = 1=#FF5555
+palette = 2=#98EC65
+palette = 3=#FFCC33
+palette = 4=#00AAFF
+palette = 5=#AA88FF
+palette = 6=#88DDFF
+palette = 7=#CCCCCC
+palette = 8=#414141
+palette = 9=#FF8888
+palette = 10=#B6F292
+palette = 11=#FFD966
+palette = 12=#33BBFF
+palette = 13=#CEBBFF
+palette = 14=#BBECFF
+palette = 15=#FFFFFF

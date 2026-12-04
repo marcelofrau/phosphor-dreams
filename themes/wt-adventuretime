@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: AdventureTime
+background = #1F1D45
+foreground = #F8DCC0
+cursor-color = #EFBF38
+selection-background = #706B4E
+palette = 0=#050404
+palette = 1=#BD0013
+palette = 2=#4AB118
+palette = 3=#E7741E
+palette = 4=#0F4AC6
+palette = 5=#665993
+palette = 6=#70A598
+palette = 7=#F8DCC0
+palette = 8=#4E7CBF
+palette = 9=#FC5F5A
+palette = 10=#9EFF6E
+palette = 11=#EFC11A
+palette = 12=#1997C6
+palette = 13=#9B5953
+palette = 14=#C8FAF4
+palette = 15=#F6F5FB

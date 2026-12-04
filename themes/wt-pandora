@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: Pandora
+background = #141E43
+foreground = #E1E1E1
+cursor-color = #43D58E
+selection-background = #2D37FF
+palette = 0=#000000
+palette = 1=#FF4242
+palette = 2=#74AF68
+palette = 3=#FFAD29
+palette = 4=#338F86
+palette = 5=#9414E6
+palette = 6=#23D7D7
+palette = 7=#E2E2E2
+palette = 8=#3F5648
+palette = 9=#FF3242
+palette = 10=#74CD68
+palette = 11=#FFB929
+palette = 12=#23D7D7
+palette = 13=#FF37FF
+palette = 14=#00EDE1
+palette = 15=#FFFFFF

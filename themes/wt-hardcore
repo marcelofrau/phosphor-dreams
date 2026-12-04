@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: Hardcore
+background = #121212
+foreground = #A0A0A0
+cursor-color = #BBBBBB
+selection-background = #453B39
+palette = 0=#1B1D1E
+palette = 1=#F92672
+palette = 2=#A6E22E
+palette = 3=#FD971F
+palette = 4=#66D9EF
+palette = 5=#9E6FFE
+palette = 6=#5E7175
+palette = 7=#CCCCC6
+palette = 8=#505354
+palette = 9=#FF669D
+palette = 10=#BEED5F
+palette = 11=#E6DB74
+palette = 12=#66D9EF
+palette = 13=#9E6FFE
+palette = 14=#A3BABF
+palette = 15=#F8F8F2

@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: Brogrammer
+background = #131313
+foreground = #D6DBE5
+cursor-color = #B9B9B9
+selection-background = #1F1F1F
+palette = 0=#1F1F1F
+palette = 1=#F81118
+palette = 2=#2DC55E
+palette = 3=#ECBA0F
+palette = 4=#2A84D2
+palette = 5=#4E5AB7
+palette = 6=#1081D6
+palette = 7=#D6DBE5
+palette = 8=#D6DBE5
+palette = 9=#DE352E
+palette = 10=#1DD361
+palette = 11=#F3BD09
+palette = 12=#1081D6
+palette = 13=#5350B9
+palette = 14=#0F7DDB
+palette = 15=#FFFFFF

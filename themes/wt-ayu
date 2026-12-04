@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: ayu
+background = #0F1419
+foreground = #E6E1CF
+cursor-color = #F29718
+selection-background = #253340
+palette = 0=#000000
+palette = 1=#FF3333
+palette = 2=#B8CC52
+palette = 3=#E7C547
+palette = 4=#36A3D9
+palette = 5=#F07178
+palette = 6=#95E6CB
+palette = 7=#FFFFFF
+palette = 8=#323232
+palette = 9=#FF6565
+palette = 10=#EAFE84
+palette = 11=#FFF779
+palette = 12=#68D5FF
+palette = 13=#FFA3AA
+palette = 14=#C7FFFD
+palette = 15=#FFFFFF

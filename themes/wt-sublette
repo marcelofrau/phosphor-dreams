@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: Sublette
+background = #202535
+foreground = #CCCED0
+cursor-color = #CCCED0
+selection-background = #CCCED0
+palette = 0=#253045
+palette = 1=#EE5577
+palette = 2=#55EE77
+palette = 3=#FFDD88
+palette = 4=#5588FF
+palette = 5=#FF77CC
+palette = 6=#44EEEE
+palette = 7=#F5F5DA
+palette = 8=#405570
+palette = 9=#EE6655
+palette = 10=#99EE77
+palette = 11=#FFFF77
+palette = 12=#77BBFF
+palette = 13=#AA88FF
+palette = 14=#55FFBB
+palette = 15=#FFFFEE

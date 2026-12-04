@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: Cobalt2
+background = #132738
+foreground = #FFFFFF
+cursor-color = #F0CC09
+selection-background = #18354F
+palette = 0=#000000
+palette = 1=#FF0000
+palette = 2=#38DE21
+palette = 3=#FFE50A
+palette = 4=#1460D2
+palette = 5=#FF005D
+palette = 6=#00BBBB
+palette = 7=#BBBBBB
+palette = 8=#555555
+palette = 9=#F40E17
+palette = 10=#3BD01D
+palette = 11=#EDC809
+palette = 12=#5555FF
+palette = 13=#FF55FF
+palette = 14=#6AE3FA
+palette = 15=#FFFFFF

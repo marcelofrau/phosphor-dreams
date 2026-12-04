@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: Hurtado
+background = #000000
+foreground = #DBDBDB
+cursor-color = #BBBBBB
+selection-background = #B5D5FF
+palette = 0=#575757
+palette = 1=#FF1B00
+palette = 2=#A5E055
+palette = 3=#FBE74A
+palette = 4=#496487
+palette = 5=#FD5FF1
+palette = 6=#86E9FE
+palette = 7=#CBCCCB
+palette = 8=#262626
+palette = 9=#D51D00
+palette = 10=#A5DF55
+palette = 11=#FBE84A
+palette = 12=#89BEFF
+palette = 13=#C001C1
+palette = 14=#86EAFE
+palette = 15=#DBDBDB

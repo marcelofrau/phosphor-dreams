@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: Juicy Colors
+background = #292A24
+foreground = #CCCCCC
+cursor-color = #FFFFFF
+selection-background = #FFFFFF
+palette = 0=#292A24
+palette = 1=#FF6249
+palette = 2=#68D644
+palette = 3=#FCC223
+palette = 4=#209DE5
+palette = 5=#AF80FF
+palette = 6=#00D2FF
+palette = 7=#CCCCCC
+palette = 8=#808080
+palette = 9=#FF6249
+palette = 10=#68D644
+palette = 11=#FCC223
+palette = 12=#209DE5
+palette = 13=#AF80FF
+palette = 14=#00D2FF
+palette = 15=#F2F2F2

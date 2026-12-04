@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: Monokai Remastered
+background = #0C0C0C
+foreground = #D9D9D9
+cursor-color = #FC971F
+selection-background = #343434
+palette = 0=#1A1A1A
+palette = 1=#F4005F
+palette = 2=#98E024
+palette = 3=#FD971F
+palette = 4=#9D65FF
+palette = 5=#F4005F
+palette = 6=#58D1EB
+palette = 7=#C4C5B5
+palette = 8=#625E4C
+palette = 9=#F4005F
+palette = 10=#98E024
+palette = 11=#E0D561
+palette = 12=#9D65FF
+palette = 13=#F4005F
+palette = 14=#58D1EB
+palette = 15=#F6F6EF

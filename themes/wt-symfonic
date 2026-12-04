@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: Symfonic
+background = #000000
+foreground = #FFFFFF
+cursor-color = #DC322F
+selection-background = #073642
+palette = 0=#000000
+palette = 1=#DC322F
+palette = 2=#56DB3A
+palette = 3=#FF8400
+palette = 4=#0084D4
+palette = 5=#B729D9
+palette = 6=#CCCCFF
+palette = 7=#FFFFFF
+palette = 8=#1B1D21
+palette = 9=#DC322F
+palette = 10=#56DB3A
+palette = 11=#FF8400
+palette = 12=#0084D4
+palette = 13=#B729D9
+palette = 14=#CCCCFF
+palette = 15=#FFFFFF

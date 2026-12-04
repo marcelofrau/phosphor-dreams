@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: Zeonica
+background = #01001D
+foreground = #FFFFFF
+cursor-color = #FFFFFF
+selection-background = #242272
+palette = 0=#0C0C0C
+palette = 1=#CC2929
+palette = 2=#21C221
+palette = 3=#D6C315
+palette = 4=#3E31F5
+palette = 5=#D918B9
+palette = 6=#13D4D4
+palette = 7=#B2B2B2
+palette = 8=#686868
+palette = 9=#FF6E6E
+palette = 10=#6BFF6B
+palette = 11=#FFFF6B
+palette = 12=#737CFF
+palette = 13=#FF70FF
+palette = 14=#7FFFFF
+palette = 15=#FFFFFF

@@ -1,0 +1,137 @@
+# phosphor-dreams: Noctty configuration pack.
+# Machine-specific paths in this file are placeholders that install.ps1 rewrites.
+# Reload with Ctrl+Shift+, or restart Noctty after structural changes.
+
+default-profile = user:wt-starship
+
+# Profile menu order.
+profile-order = user:wt-starship
+profile-order = user:wt-oh-my-posh
+profile-order = user:wt-pwsh
+profile-order = user:wt-bash
+profile-order = user:wt-zsh
+profile-order = user:wt-fish
+profile-order = user:wt-git-bash
+profile-order = user:wt-cmd
+profile-order = user:wt-nushell
+profile-order = user:wt-elvish
+profile-order = wsl:Debian
+profile-order = pwsh.exe
+profile-order = vs:newest:cmd
+profile-order = vs:newest:pwsh
+
+# Detected duplicates replaced by the profiles above.
+profile-hidden = wsl-default
+profile-hidden = wsl:Ubuntu
+profile-hidden = git-bash
+profile-hidden = cmd.exe
+
+# Custom profile commands are Windows command lines, without a cmd.exe wrapper.
+profile-command = wt-starship: pwsh.exe -NoLogo -NoExit -Command "$Host.UI.RawUI.WindowTitle='starship'; if (Get-Command starship -ErrorAction SilentlyContinue) { Invoke-Expression (& starship init powershell) }"
+profile-name = wt-starship: starship
+profile-working-directory = wt-starship: %USERPROFILE%
+
+profile-command = wt-oh-my-posh: pwsh.exe -NoLogo -NoExit -Command "$Host.UI.RawUI.WindowTitle='oh-my-posh'; if (Get-Command oh-my-posh -ErrorAction SilentlyContinue) { oh-my-posh init pwsh --config $env:POSH_THEMES_PATH\cobalt2.omp.json | Invoke-Expression }"
+profile-name = wt-oh-my-posh: oh-my-posh
+profile-working-directory = wt-oh-my-posh: %USERPROFILE%
+
+profile-command = wt-pwsh: pwsh.exe -NoLogo
+profile-name = wt-pwsh: pwsh
+profile-working-directory = wt-pwsh: %USERPROFILE%
+
+profile-command = wt-bash: wsl.exe -d Ubuntu -e bash
+profile-name = wt-bash: bash
+profile-working-directory = wt-bash: //wsl$/Ubuntu/home/<you>
+
+profile-command = wt-zsh: wsl.exe -d Ubuntu -e zsh
+profile-name = wt-zsh: zsh
+profile-working-directory = wt-zsh: //wsl$/Ubuntu/home/<you>
+
+profile-command = wt-fish: wsl.exe -d Ubuntu -e fish
+profile-name = wt-fish: fish
+profile-working-directory = wt-fish: //wsl$/Ubuntu/home/<you>
+
+profile-command = wt-git-bash: "C:\Program Files\Git\bin\bash.exe" --cd-to-home
+profile-name = wt-git-bash: git-bash
+profile-working-directory = wt-git-bash: %USERPROFILE%
+
+profile-command = wt-cmd: cmd.exe
+profile-name = wt-cmd: cmd
+profile-working-directory = wt-cmd: %USERPROFILE%
+
+profile-command = wt-nushell: nu.exe
+profile-name = wt-nushell: nushell
+profile-working-directory = wt-nushell: %USERPROFILE%
+
+profile-command = wt-elvish: elvish.exe
+profile-name = wt-elvish: elvish
+profile-working-directory = wt-elvish: %USERPROFILE%
+
+# Appearance translated from the default Windows Terminal profile.
+font-family = FantasqueSansM Nerd Font
+font-size = 14
+theme = wt-cobalt-neon
+window-width = 252
+window-height = 30
+window-position-x = 0
+window-position-y = 0
+window-padding-x = 12
+window-padding-y = 12
+window-decoration = none
+window-theme = dark
+window-show-tab-bar = auto
+window-save-state = always
+background-opacity = 0.85
+background-opacity-cells = true
+unfocused-split-opacity = 0.7
+cursor-style = block
+cursor-style-blink = true
+cursor-opacity = 1
+custom-shader = C:\Users\<you>\AppData\Local\noctty\shaders\cursor-trail.glsl
+custom-shader-animation = true
+# Claude Code hides the real cursor and draws its own, which makes cursor shaders see no cursor.
+# This keeps the real cursor on the input caret (only for terminals started by Noctty).
+env = CLAUDE_CODE_ACCESSIBILITY=1
+shell-integration-features = no-cursor,no-sudo,title,no-ssh-env,no-ssh-terminfo,path
+right-click-action = paste
+scrollbar = system
+copy-on-select = false
+mouse-hide-while-typing = true
+confirm-close-surface = true
+quit-after-last-window-closed = false
+bell-features = attention,no-system,no-audio,no-title,no-border
+quick-terminal-position = top
+quick-terminal-size = 40%
+quick-terminal-animation-duration = 0.2
+resize-overlay = always
+resize-overlay-duration = 750ms
+
+# Windows Terminal keybindings with direct Noctty equivalents.
+keybind = ctrl+w=close_tab:this
+keybind = ctrl+shift+q=close_window
+keybind = alt+9=goto_tab:9
+keybind = alt+0=goto_tab:10
+keybind = ctrl+shift+plus=increase_font_size:1
+keybind = ctrl+shift+minus=decrease_font_size:1
+keybind = alt+enter=toggle_fullscreen
+keybind = ctrl+shift+enter=new_split:down
+keybind = ctrl+shift+left=resize_split:left,10
+keybind = ctrl+shift+right=resize_split:right,10
+keybind = ctrl+shift+up=resize_split:up,10
+keybind = ctrl+shift+down=resize_split:down,10
+keybind = ctrl+shift+page_up=move_tab:-1
+keybind = ctrl+shift+page_down=move_tab:1
+keybind = ctrl+shift+x=toggle_split_zoom
+keybind = ctrl+Backquote=toggle_quick_terminal
+keybind = ctrl+shift+b=toggle_background_opacity
+keybind = ctrl+alt+d=toggle_window_decorations
+
+# Optional experiments. Uncomment one setting at a time.
+# OpenGL transparency affects only the terminal background; Windows blur is inert.
+# background-opacity = 1
+# background-blur = true
+# window-decoration = auto
+# window-titlebar-background = #142838
+# window-titlebar-foreground = #8FF586
+# background-image = C:\path\to\image.png
+# custom-shader = C:\path\to\additional-effect.glsl

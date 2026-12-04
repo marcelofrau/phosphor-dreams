@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: Espresso Libre
+background = #2A211C
+foreground = #B8A898
+cursor-color = #FFFFFF
+selection-background = #C3DCFF
+palette = 0=#000000
+palette = 1=#CC0000
+palette = 2=#1A921C
+palette = 3=#F0E53A
+palette = 4=#0066FF
+palette = 5=#C5656B
+palette = 6=#06989A
+palette = 7=#D3D7CF
+palette = 8=#555753
+palette = 9=#EF2929
+palette = 10=#9AFF87
+palette = 11=#FFFB5C
+palette = 12=#43A8ED
+palette = 13=#FF818A
+palette = 14=#34E2E2
+palette = 15=#EEEEEC

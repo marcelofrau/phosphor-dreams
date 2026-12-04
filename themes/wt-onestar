@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: OneStar
+background = #0E0E0E
+foreground = #E4E4E4
+cursor-color = #FFFFFF
+selection-background = #FFFFFF
+palette = 0=#000000
+palette = 1=#D13B3B
+palette = 2=#0DBC79
+palette = 3=#DFDF44
+palette = 4=#2472C8
+palette = 5=#C42CC4
+palette = 6=#33A0BB
+palette = 7=#F1F1F1
+palette = 8=#666666
+palette = 9=#FA4B4B
+palette = 10=#23D18B
+palette = 11=#FCFC5C
+palette = 12=#3B8EEA
+palette = 13=#D861D8
+palette = 14=#29B8DB
+palette = 15=#FAFAFA

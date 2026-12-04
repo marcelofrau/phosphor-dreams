@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: Darkside
+background = #222324
+foreground = #BABABA
+cursor-color = #BBBBBB
+selection-background = #303333
+palette = 0=#000000
+palette = 1=#E8341C
+palette = 2=#68C256
+palette = 3=#F2D42C
+palette = 4=#1C98E8
+palette = 5=#8E69C9
+palette = 6=#1C98E8
+palette = 7=#BABABA
+palette = 8=#000000
+palette = 9=#E05A4F
+palette = 10=#77B869
+palette = 11=#EFD64B
+palette = 12=#387CD3
+palette = 13=#957BBE
+palette = 14=#3D97E2
+palette = 15=#BABABA

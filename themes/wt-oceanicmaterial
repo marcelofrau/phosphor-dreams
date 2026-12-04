@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: OceanicMaterial
+background = #1C262B
+foreground = #C2C8D7
+cursor-color = #B3B8C3
+selection-background = #6DC2B8
+palette = 0=#000000
+palette = 1=#EE2B2A
+palette = 2=#40A33F
+palette = 3=#FFEA2E
+palette = 4=#1E80F0
+palette = 5=#8800A0
+palette = 6=#16AFCA
+palette = 7=#A4A4A4
+palette = 8=#777777
+palette = 9=#DC5C60
+palette = 10=#70BE71
+palette = 11=#FFF163
+palette = 12=#54A4F3
+palette = 13=#AA4DBC
+palette = 14=#42C7DA
+palette = 15=#FFFFFF

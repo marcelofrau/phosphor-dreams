@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: Cobalt Neon
+background = #142838
+foreground = #8FF586
+cursor-color = #C4206F
+selection-background = #094FB1
+palette = 0=#142631
+palette = 1=#FF2320
+palette = 2=#3BA5FF
+palette = 3=#E9E75C
+palette = 4=#8FF586
+palette = 5=#781AA0
+palette = 6=#8FF586
+palette = 7=#BA46B2
+palette = 8=#FFF688
+palette = 9=#D4312E
+palette = 10=#8FF586
+palette = 11=#E9F06D
+palette = 12=#3C7DD2
+palette = 13=#8230A7
+palette = 14=#6CBC67
+palette = 15=#8FF586

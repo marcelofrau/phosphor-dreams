@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: Monokai Pro (Filter Ristretto)
+background = #2C2525
+foreground = #FFF1F3
+cursor-color = #FFF1F3
+selection-background = #C3B7B8
+palette = 0=#403838
+palette = 1=#FD6883
+palette = 2=#ADDA78
+palette = 3=#F9CC6C
+palette = 4=#F38D70
+palette = 5=#A8A9EB
+palette = 6=#85DACC
+palette = 7=#FFF1F3
+palette = 8=#72696A
+palette = 9=#FD6883
+palette = 10=#ADDA78
+palette = 11=#F9CC6C
+palette = 12=#F38D70
+palette = 13=#A8A9EB
+palette = 14=#85DACC
+palette = 15=#FFF1F3

@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: niji
+background = #141515
+foreground = #FFFFFF
+cursor-color = #FFC663
+selection-background = #515151
+palette = 0=#333333
+palette = 1=#D23E08
+palette = 2=#54CA74
+palette = 3=#FFF700
+palette = 4=#2AB9FF
+palette = 5=#FF50DA
+palette = 6=#1EF9F5
+palette = 7=#DDD0C4
+palette = 8=#515151
+palette = 9=#FFB7B7
+palette = 10=#C1FFAE
+palette = 11=#FCFFB8
+palette = 12=#8EFFF3
+palette = 13=#FFA2ED
+palette = 14=#BCFFC7
+palette = 15=#FFFFFF

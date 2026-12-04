@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: Earthsong
+background = #292520
+foreground = #E5C7A9
+cursor-color = #F6F7EC
+selection-background = #121418
+palette = 0=#121418
+palette = 1=#C94234
+palette = 2=#85C54C
+palette = 3=#F5AE2E
+palette = 4=#1398B9
+palette = 5=#D0633D
+palette = 6=#509552
+palette = 7=#E5C6AA
+palette = 8=#675F54
+palette = 9=#FF645A
+palette = 10=#98E036
+palette = 11=#E0D561
+palette = 12=#5FDAFF
+palette = 13=#FF9269
+palette = 14=#84F088
+palette = 15=#F6F7EC

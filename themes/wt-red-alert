@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: Red Alert
+background = #762423
+foreground = #FFFFFF
+cursor-color = #FFFFFF
+selection-background = #073642
+palette = 0=#000000
+palette = 1=#D62E4E
+palette = 2=#71BE6B
+palette = 3=#BEB86B
+palette = 4=#489BEE
+palette = 5=#E979D7
+palette = 6=#6BBEB8
+palette = 7=#D6D6D6
+palette = 8=#262626
+palette = 9=#E02553
+palette = 10=#AFF08C
+palette = 11=#DFDDB7
+palette = 12=#65AAF1
+palette = 13=#DDB7DF
+palette = 14=#B7DFDD
+palette = 15=#FFFFFF

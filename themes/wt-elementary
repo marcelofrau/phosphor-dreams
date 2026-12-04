@@ -1,0 +1,21 @@
+# Imported from Windows Terminal scheme: Elementary
+background = #181818
+foreground = #EFEFEF
+cursor-color = #BBBBBB
+selection-background = #B5D5FF
+palette = 0=#242424
+palette = 1=#D71C15
+palette = 2=#5AA513
+palette = 3=#FDB40C
+palette = 4=#063B8C
+palette = 5=#E40038
+palette = 6=#2595E1
+palette = 7=#EFEFEF
+palette = 8=#4B4B4B
+palette = 9=#FC1C18
+palette = 10=#6BC219
+palette = 11=#FEC80E
+palette = 12=#0955FF
+palette = 13=#FB0050
+palette = 14=#3EA8FC
+palette = 15=#8C00EC
