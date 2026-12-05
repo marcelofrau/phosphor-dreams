@@ -111,11 +111,10 @@ What the installer does:
 
 1. Validates the package and finds Noctty (`C:\Program Files\noctty\noctty.com` or `PATH`).
 2. Backs up your current config, themes and shaders to `%LOCALAPPDATA%\noctty\backups\phosphor-dreams-<timestamp>`.
-3. Copies `themes/` and `shaders/` to `%LOCALAPPDATA%\noctty\`.
-4. Rewrites the placeholder paths in `config.ghostty`: the shader folder, and the WSL home (it detects your `Ubuntu*` distro and its home directory; without WSL the placeholder becomes `%USERPROFILE%`).
-5. Drops menu entries for shells that are not installed.
-6. Writes `%LOCALAPPDATA%\noctty\config.ghostty` (this **replaces your existing config**; the backup is in step 2).
-7. Runs `noctty +validate-config` and checks that the themes and profiles load.
+3. Copies `themes/` and `shaders/` to `%LOCALAPPDATA%\noctty\`, updating packaged files without deleting personal assets.
+4. On upgrades, leaves the existing `%LOCALAPPDATA%\noctty\config.ghostty` unchanged, including fonts, opacity, keybindings and all other preferences.
+5. On first install only, rewrites placeholder paths and drops unavailable shell entries in the packaged config, then writes it to `%LOCALAPPDATA%\noctty\config.ghostty`.
+6. Runs `noctty +validate-config` and checks that the themes load; it also checks profiles on first install.
 
 ### Manual installation
 
