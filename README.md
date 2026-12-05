@@ -62,6 +62,7 @@
 | <img src="docs/screenshots/trail-synthwave.jpg" width="240"> | `trail-synthwave` | 80s Outrun wireframe horizon, segmented sun, twinkling stars. | yes | medium |
 | <img src="docs/screenshots/trail-matrix-rain.jpg" width="240"> | `trail-matrix-rain` | Falling digital glyph streams with phosphor heads. | yes | medium |
 | <img src="docs/screenshots/trail-starfield.jpg" width="240"> | `trail-starfield` | Four-layer 3D starfield with diffraction glints and a nebula veil. | yes | medium-high |
+| <img src="docs/screenshots/trail-starfield-crt.jpg" width="240"> | `trail-starfield-crt` | Darker starfield and nebula with cursor trail, CRT scanlines, phosphor mask, fringe and vignette. | yes | medium-high |
 | <img src="docs/screenshots/trail-soundwaves.jpg" width="240"> | `trail-soundwaves` | Multi-harmonic oscilloscope ribbons and a subtle spectrum meter along the bottom. | yes | medium |
 
 The cursor shaders need the real terminal cursor to be visible. Some programs hide it and draw their own; `config.ghostty` sets `CLAUDE_CODE_ACCESSIBILITY=1` so Claude Code keeps the real one. Remove that line if you do not use it.
