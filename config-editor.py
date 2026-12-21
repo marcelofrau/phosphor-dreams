@@ -11,6 +11,7 @@ import threading
 import time
 import tkinter
 import tkinter.font as tkfont
+from datetime import datetime
 from pathlib import Path
 from tkinter import colorchooser, filedialog, messagebox
 
@@ -20,21 +21,34 @@ except ImportError:
     print("CustomTkinter is not installed. Run: python -m pip install --user -r requirements.txt")
     sys.exit(1)
 
+try:
+    from PIL import Image
+except ImportError:  # thumbnails are optional
+    Image = None
+
 from noctty_config import (
     ANSI_COLOR_NAMES,
+    REPEATABLE_KEYS,
     THEME_SPECIAL_COLORS,
     ConfigError,
+    ConflictError,
     EditorModel,
     NocttyCLI,
-    cycle_choice,
+    as_values,
+    atomic_write,
     list_shaders,
     normalize_hex,
+    parse_config,
     parse_theme_colors,
     read_text,
     resolve_theme_path,
+    same_values,
     save_new_theme,
+    shader_constants,
+    shader_info,
     step_number,
     theme_slug,
+    update_shader_constants,
 )
 
 # ---------------------------------------------------------------- look & feel
@@ -49,6 +63,10 @@ GREEN = "#238636"
 RED = "#b42318"
 WARN = "#d29922"
 HOVER = "#21262d"
+
+REPO = Path(__file__).resolve().parent
+SCREENSHOTS = REPO / "docs" / "screenshots"
+PACK_SHADERS = REPO / "shaders"
 
 RESERVED_PROFILE_IDS = {
     "pwsh.exe", "powershell.exe", "cmd.exe", "git-bash", "wsl-default", "pwsh", "powershell", "powershell-7",
@@ -67,6 +85,9 @@ PREVIEW = [
     [item for i in range(8) for item in ((f"b{i}", "    "), ("", " "))],
     [item for i in range(8, 16) for item in ((f"b{i}", "    "), ("", " "))],
 ]
+
+COEXIST_HINT = ("Works side by side with Noctty Settings (Ctrl+,): only the settings you change here are written, "
+                "and changes saved there show up here within a second.")
 
 
 def find_noctty():
@@ -93,19 +114,105 @@ def is_nerd_font(name):
     return "nerd font" in lowered or "nerdfont" in lowered or re.search(r"\bnfm?\b", lowered) is not None
 
 
+def fmt_number(value, digits=2):
+    text = format(round(float(value), digits), "." + str(digits) + "f").rstrip("0").rstrip(".")
+    return "0" if text in ("", "-0") else text
+
+
+def float_or(value, default):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def doc_choices(doc):
+    """Values listed as "* `value`" bullets in a Noctty option doc."""
+    return list(dict.fromkeys(re.findall(r"^\s*\*\s*`([A-Za-z0-9_.:+-]+)`", doc, re.MULTILINE)))
+
+
+def split_theme(value):
+    """`light:A,dark:B` -> (B, A); a plain name -> (name, "")."""
+    parts = dict(part.split(":", 1) for part in value.split(",") if ":" in part)
+    if "dark" in parts or "light" in parts:
+        return parts.get("dark", "").strip(), parts.get("light", "").strip()
+    return value.strip(), ""
+
+
+class Field:
+    """One config key bound to a widget variable. get() returns the values to write (a list), set() shows them.
+
+    `disk` holds the values in the file when the field was last synced, `shown` what the widget showed then;
+    the field is dirty while the widget differs from `shown`.
+    """
+
+    def __init__(self, key, var=None, kind="text", fallback="", low=None, high=None, live=False, label=None,
+                 getter=None, setter=None):
+        self.key = key
+        self.var = var
+        self.kind = kind
+        self.fallback = fallback
+        self.low = low
+        self.high = high
+        self.live = live
+        self.label = label or key
+        self.getter = getter
+        self.setter = setter
+        self.disk = []
+        self.shown = []
+
+    def get(self):
+        if self.getter:
+            return self.getter()
+        if self.kind == "bool":
+            return ["true" if self.var.get() else "false"]
+        if self.kind == "percent":
+            return [fmt_number(self.var.get() / 100)]
+        if self.kind == "float":
+            return [fmt_number(self.var.get(), 1)]
+        if self.kind == "int":
+            raw = str(self.var.get()).strip()
+            try:
+                value = int(raw)
+            except ValueError:
+                raise ValueError(self.label + " must be a whole number.") from None
+            if (self.low is not None and value < self.low) or (self.high is not None and value > self.high):
+                raise ValueError(self.label + " must be between " + str(self.low) + " and " + str(self.high) + ".")
+            return [str(value)]
+        value = str(self.var.get()).strip()
+        return [value] if value else []
+
+    def set(self, values):
+        if self.setter:
+            return self.setter(values)
+        value = values[-1] if values else ""
+        if self.kind == "bool":
+            self.var.set(value.lower() == "true")
+        elif self.kind == "percent":
+            self.var.set(max(self.low, min(self.high, round(float_or(value, 1.0) * 100))))
+        elif self.kind == "float":
+            self.var.set(max(self.low, min(self.high, float_or(value, self.low))))
+        elif self.kind == "int" and isinstance(self.var, tkinter.IntVar):
+            self.var.set(max(self.low, min(self.high, int(float_or(value, self.low)))))
+        else:
+            self.var.set(value)
+
+    def dirty(self):
+        try:
+            return not same_values(self.get(), self.shown)
+        except ValueError:
+            return True  # half-typed number
+
+
 class NocttyEditorApp(ctk.CTk):
     PAGES = (
         ("appearance", "Appearance"),
         ("theme", "Theme & Palette"),
-        ("effects", "Cursor & Effects"),
+        ("shaders", "Shaders"),
+        ("effects", "Cursor & Window"),
         ("profiles", "Profiles"),
+        ("all", "All settings"),
         ("backups", "Backups"),
-    )
-    # keys whose change is written and reloaded right away, so the terminal previews them live
-    LIVE_KEYS = (
-        "font-family", "font-size", "theme", "background-opacity", "unfocused-split-opacity",
-        "cursor-style", "custom-shader", "cursor-opacity", "background-image", "background-image-opacity",
-        "minimum-contrast", "font-thicken", "font-thicken-strength", "faint-opacity",
     )
 
     def __init__(self, config_path, noctty_command, backup_keep=20):
@@ -117,18 +224,23 @@ class NocttyEditorApp(ctk.CTk):
         self.noctty_command = noctty_command
         self.cli = NocttyCLI(noctty_command)
         self.model = EditorModel(self.config_path, self.cli, keep=backup_keep)
+        try:
+            self.schema = self.cli.schema()
+        except (ConfigError, OSError, subprocess.SubprocessError):
+            self.schema = {}
+        self.model.defaults = {key: entry["default"] for key, entry in self.schema.items()}
+        self.fields = {}
         self.fonts = []
         self.themes = []
         self.backup_entries = []
-        self.dirty = False
         self.loading = True
         self.reverting = False
         self.live_job = None
-        self.live_pending = set()
         self.live_running = False
         self.live_result = None
         self.live_backed_up = False  # live previews write often; only the first one makes a recovery point
-        self.baseline = {}
+        self.synced_hash = None
+        self.file_sig = None
         self.palette_values = {}
         self.palette_baseline = {}
         self.palette_buttons = {}
@@ -138,74 +250,81 @@ class NocttyEditorApp(ctk.CTk):
         self.preview_font = tkfont.Font(family="Consolas", size=12)
         self.pages = {}
         self.nav_buttons = {}
+        self.current_page = None
         self.profile_items = []
         self.profile_hidden = set()
         self.profile_default = ""
         self.profile_loaded = {}
         self.profile_baseline = ""
+        self.profile_base_text = ""
         self.profile_initial_refs = []
         self.loading_profile = False
+        self.shader_chain = []
+        self.shader_images = {}
+        self.tune_shader = None
+        self.tune_vars = {}
+        self.tune_job = None
+        self.shader_backed_up = set()
+        self.all_keys = []
+        self.all_selected = None
+        self.all_disk = []
 
         self.title("Noctty Config Editor")
-        self.geometry("1120x800")
-        self.minsize(980, 680)
+        self.geometry("1240x860")
+        self.minsize(1040, 700)
 
         self.font_var = ctk.StringVar()
+        self.font_fallback_var = ctk.StringVar()
         self.font_size_var = ctk.StringVar()
         self.theme_var = ctk.StringVar()
-        self.width_var = ctk.StringVar()
-        self.height_var = ctk.StringVar()
-        self.padding_x_var = ctk.StringVar()
-        self.padding_y_var = ctk.StringVar()
-        self.decoration_var = ctk.StringVar()
-        self.window_theme_var = ctk.StringVar()
-        self.opacity_var = ctk.IntVar()
-        self.opacity_cells_var = ctk.BooleanVar(value=False)
-        self.split_opacity_var = ctk.IntVar()
-        self.cursor_style_var = ctk.StringVar()
-        self.cursor_blink_var = ctk.BooleanVar(value=True)
-        self.shader_var = ctk.StringVar()
-        self.shader_animation_var = ctk.BooleanVar(value=True)
-        self.cursor_opacity_var = ctk.IntVar(value=100)
-        self.cursor_click_var = ctk.BooleanVar(value=True)
-        self.bg_image_var = ctk.StringVar()
-        self.bg_image_opacity_var = ctk.IntVar(value=100)
-        self.bg_image_fit_var = ctk.StringVar()
-        self.bg_image_position_var = ctk.StringVar()
-        self.bg_image_repeat_var = ctk.BooleanVar(value=False)
-        self.min_contrast_var = ctk.DoubleVar(value=1.0)
-        self.thicken_var = ctk.BooleanVar(value=False)
-        self.thicken_strength_var = ctk.IntVar(value=255)
-        self.faint_opacity_var = ctk.IntVar(value=50)
-        self.palette_generate_var = ctk.BooleanVar(value=False)
-        self.palette_harmonious_var = ctk.BooleanVar(value=False)
-        self.alpha_blending_var = ctk.StringVar()
-        self.vsync_var = ctk.BooleanVar(value=True)
-        self.padding_balance_var = ctk.BooleanVar(value=False)
-        self.padding_color_var = ctk.StringVar()
-        self.quick_position_var = ctk.StringVar()
-        self.quick_size_var = ctk.StringVar()
-        self.quick_animation_var = ctk.StringVar()
-        self.resize_overlay_var = ctk.StringVar()
-        self.resize_duration_var = ctk.StringVar()
+        self.light_theme_var = ctk.StringVar()
+        self.follow_system_var = ctk.BooleanVar(value=False)
+        self.shader_animation_var = ctk.StringVar()
         self.font_search_var = ctk.StringVar()
+        self.theme_search_var = ctk.StringVar()
         self.nerd_only_var = ctk.BooleanVar(value=True)
         self.new_theme_var = ctk.StringVar()
         self.status_var = ctk.StringVar(value="Ready")
         self.dirty_var = ctk.StringVar(value="")
+        self.live_var = ctk.BooleanVar(value=True)
         self.profile_name_var = ctk.StringVar()
         self.profile_cwd_var = ctk.StringVar()
         self.profile_default_var = ctk.BooleanVar(value=False)
         self.profile_hidden_var = ctk.BooleanVar(value=False)
+        self.all_search_var = ctk.StringVar()
+        self.all_only_set_var = ctk.BooleanVar(value=False)
+        self.all_title_var = ctk.StringVar()
+        self.all_default_var = ctk.StringVar()
 
         self.build_ui()
-        self.populate()
+        self.sync_fields(force=True)
         self.load_catalog()
         self.refresh_backups()
-        self.bind_traces()
+        self.refresh_all_keys()
         self.show_page("appearance")
         self.bind("<Control-s>", lambda event: self.apply(reload=True))
         self.protocol("WM_DELETE_WINDOW", self.on_close)
+        self.after(1000, self.watch_file)
+
+    # ------------------------------------------------------------ field registry
+    def add_field(self, key, var=None, kind="text", **options):
+        field = Field(key, var, kind, **options)
+        self.fields[key] = field
+        if var is not None and not options.get("getter"):
+            var.trace_add("write", lambda *args: self.on_change(key))
+        return field
+
+    def default_values(self, key):
+        if key in self.schema:
+            return list(self.schema[key]["default"])
+        return as_values(self.fields[key].fallback) if key in self.fields and self.fields[key].fallback != "" else []
+
+    def doc(self, key):
+        return self.schema.get(key, {}).get("doc", "")
+
+    def choices(self, key, fallback):
+        found = doc_choices(self.doc(key))
+        return found if len(found) >= 2 else list(fallback)
 
     # ------------------------------------------------------------ layout
     def build_ui(self):
@@ -215,40 +334,43 @@ class NocttyEditorApp(ctk.CTk):
         sidebar = ctk.CTkFrame(self, width=210, corner_radius=0, fg_color=CARD, border_width=0)
         sidebar.grid(row=0, column=0, sticky="nsew")
         sidebar.grid_propagate(False)
-        sidebar.grid_rowconfigure(len(self.PAGES) + 2, weight=1)
+        sidebar.grid_columnconfigure(0, weight=1)
         ctk.CTkLabel(sidebar, text="Noctty", font=("Segoe UI", 24, "bold"), text_color=TEXT).grid(
             row=0, column=0, sticky="w", padx=20, pady=(22, 0)
         )
-        ctk.CTkLabel(sidebar, text="Config Editor", font=("Segoe UI", 12), text_color=MUTED).grid(
+        ctk.CTkLabel(sidebar, text="phosphor-dreams editor", font=("Segoe UI", 12), text_color=MUTED).grid(
             row=1, column=0, sticky="w", padx=20, pady=(0, 18)
         )
         for row, (key, title) in enumerate(self.PAGES, start=2):
             button = ctk.CTkButton(
-                sidebar, text=title, anchor="w", height=38, corner_radius=8, fg_color="transparent",
+                sidebar, text=title, anchor="w", height=36, corner_radius=8, fg_color="transparent",
                 hover_color=HOVER, text_color=TEXT, font=("Segoe UI", 13),
                 command=lambda page=key: self.show_page(page),
             )
             button.grid(row=row, column=0, sticky="ew", padx=12, pady=2)
             self.nav_buttons[key] = button
-        sidebar.grid_columnconfigure(0, weight=1)
         sidebar.grid_rowconfigure(len(self.PAGES) + 2, weight=1)
-        ctk.CTkButton(
-            sidebar, text="Open config file", height=32, fg_color="transparent", border_width=1,
-            border_color=BORDER, hover_color=HOVER, command=self.open_config,
-        ).grid(row=len(self.PAGES) + 3, column=0, sticky="ew", padx=14, pady=(0, 6))
-        ctk.CTkButton(
-            sidebar, text="Noctty settings", height=32, fg_color="transparent", border_width=1,
-            border_color=BORDER, hover_color=HOVER, command=self.open_settings,
-        ).grid(row=len(self.PAGES) + 4, column=0, sticky="ew", padx=14, pady=(0, 16))
+        for offset, (text, command) in enumerate((
+            ("Open config file", self.open_config), ("Noctty Settings", self.open_settings),
+            ("Reload from disk", self.discard),
+        )):
+            ctk.CTkButton(
+                sidebar, text=text, height=30, fg_color="transparent", border_width=1,
+                border_color=BORDER, hover_color=HOVER, command=command,
+            ).grid(row=len(self.PAGES) + 3 + offset, column=0, sticky="ew", padx=14, pady=(0, 6))
+        ctk.CTkLabel(sidebar, text=str(self.config_path), text_color=MUTED, font=("Segoe UI", 9), wraplength=180,
+                     justify="left").grid(row=len(self.PAGES) + 6, column=0, sticky="w", padx=16, pady=(4, 14))
 
         content = ctk.CTkFrame(self, fg_color="transparent")
         content.grid(row=0, column=1, sticky="nsew")
         content.grid_columnconfigure(0, weight=1)
-        content.grid_rowconfigure(1, weight=1)
+        content.grid_rowconfigure(2, weight=1)
         self.page_title = ctk.CTkLabel(content, text="", font=("Segoe UI", 22, "bold"), text_color=TEXT)
-        self.page_title.grid(row=0, column=0, sticky="w", padx=24, pady=(20, 4))
+        self.page_title.grid(row=0, column=0, sticky="w", padx=24, pady=(18, 0))
+        ctk.CTkLabel(content, text=COEXIST_HINT, text_color=MUTED, font=("Segoe UI", 11), anchor="w", justify="left",
+                     wraplength=900).grid(row=1, column=0, sticky="w", padx=24, pady=(0, 4))
         self.page_host = ctk.CTkFrame(content, fg_color="transparent")
-        self.page_host.grid(row=1, column=0, sticky="nsew")
+        self.page_host.grid(row=2, column=0, sticky="nsew")
         self.page_host.grid_columnconfigure(0, weight=1)
         self.page_host.grid_rowconfigure(0, weight=1)
         for key, _title in self.PAGES:
@@ -259,26 +381,27 @@ class NocttyEditorApp(ctk.CTk):
 
         self.build_appearance(self.pages["appearance"])
         self.build_theme(self.pages["theme"])
+        self.build_shaders(self.pages["shaders"])
         self.build_effects(self.pages["effects"])
         self.build_profiles(self.pages["profiles"])
+        self.build_all(self.pages["all"])
         self.build_backups(self.pages["backups"])
 
         footer = ctk.CTkFrame(self, corner_radius=0, fg_color=CARD, height=60)
         footer.grid(row=1, column=0, columnspan=2, sticky="ew")
         footer.grid_columnconfigure(1, weight=1)
-        ctk.CTkLabel(footer, textvariable=self.dirty_var, text_color=WARN, font=("Segoe UI", 12, "bold"), width=150, anchor="w").grid(
-            row=0, column=0, padx=(20, 10), pady=14
-        )
-        ctk.CTkLabel(footer, textvariable=self.status_var, anchor="w", text_color=MUTED).grid(
-            row=0, column=1, sticky="w", pady=14
-        )
-        ctk.CTkButton(footer, text="Discard", width=96, fg_color="transparent", border_width=1, border_color=BORDER,
-                      hover_color=HOVER, command=self.discard).grid(row=0, column=2, padx=6, pady=12)
-        ctk.CTkButton(footer, text="Save", width=96, fg_color=ACCENT, command=lambda: self.apply(reload=False)).grid(
-            row=0, column=3, padx=6, pady=12
+        ctk.CTkLabel(footer, textvariable=self.dirty_var, text_color=WARN, font=("Segoe UI", 12, "bold"), width=170,
+                     anchor="w").grid(row=0, column=0, padx=(20, 10), pady=14)
+        ctk.CTkLabel(footer, textvariable=self.status_var, anchor="w", text_color=MUTED, wraplength=520,
+                     justify="left").grid(row=0, column=1, sticky="w", pady=14)
+        ctk.CTkSwitch(footer, text="Live preview", variable=self.live_var, width=120).grid(row=0, column=2, padx=8)
+        ctk.CTkButton(footer, text="Discard", width=90, fg_color="transparent", border_width=1, border_color=BORDER,
+                      hover_color=HOVER, command=self.discard).grid(row=0, column=3, padx=6, pady=12)
+        ctk.CTkButton(footer, text="Save", width=90, fg_color=ACCENT, command=lambda: self.apply(reload=False)).grid(
+            row=0, column=4, padx=6, pady=12
         )
         ctk.CTkButton(footer, text="Apply & Reload  (Ctrl+S)", width=190, fg_color=GREEN,
-                      command=lambda: self.apply(reload=True)).grid(row=0, column=4, padx=(6, 20), pady=12)
+                      command=lambda: self.apply(reload=True)).grid(row=0, column=5, padx=(6, 20), pady=12)
 
     def show_page(self, key):
         for name, button in self.nav_buttons.items():
@@ -287,24 +410,27 @@ class NocttyEditorApp(ctk.CTk):
             if name != key:
                 page.grid_remove()
         self.pages[key].grid()
+        self.current_page = key
         if key == "backups":
             self.refresh_backups()
+        if key == "all":
+            self.refresh_all_keys()
         self.page_title.configure(text=dict(self.PAGES)[key])
 
-    def card(self, page, title, hint=None):
-        """A titled section; returns its body frame (2-column form grid, column 1 stretches)."""
+    def card(self, page, title, hint=None, expand=False):
+        """A titled section; returns its body frame (3-column form grid, column 1 stretches)."""
         card = ctk.CTkFrame(page, fg_color=CARD, border_width=1, border_color=BORDER, corner_radius=10)
-        card.pack(fill="x", padx=14, pady=(8, 6))
+        card.pack(fill="both" if expand else "x", expand=expand, padx=14, pady=(8, 6))
         ctk.CTkLabel(card, text=title, font=("Segoe UI", 15, "bold"), text_color=TEXT).pack(anchor="w", padx=18, pady=(14, 0))
         if hint:
-            ctk.CTkLabel(card, text=hint, text_color=MUTED, justify="left", wraplength=760).pack(anchor="w", padx=18, pady=(2, 0))
+            ctk.CTkLabel(card, text=hint, text_color=MUTED, justify="left", wraplength=860).pack(anchor="w", padx=18, pady=(2, 0))
         body = ctk.CTkFrame(card, fg_color="transparent")
-        body.pack(fill="x", padx=18, pady=(8, 14))
+        body.pack(fill="both", expand=expand, padx=18, pady=(8, 14))
         body.grid_columnconfigure(1, weight=1)
         return body
 
-    def field(self, body, row, label, widget, hint=None, keep_column=False):
-        ctk.CTkLabel(body, text=label, text_color=TEXT, anchor="w", width=150).grid(row=row, column=0, sticky="w", pady=5)
+    def field_row(self, body, row, label, widget, hint=None, keep_column=False):
+        ctk.CTkLabel(body, text=label, text_color=TEXT, anchor="w", width=160).grid(row=row, column=0, sticky="w", pady=5)
         widget.grid(row=row, column=1, columnspan=1 if hint or keep_column else 2, sticky="ew", pady=5, padx=(0, 8))
         if hint:
             ctk.CTkLabel(body, text=hint, text_color=MUTED).grid(row=row, column=2, sticky="w", padx=(4, 0))
@@ -312,12 +438,12 @@ class NocttyEditorApp(ctk.CTk):
 
     def entry(self, body, row, label, variable, hint=None, width=None):
         widget = ctk.CTkEntry(body, textvariable=variable, fg_color=FIELD, border_color=BORDER, **({"width": width} if width else {}))
-        return self.field(body, row, label, widget, hint)
+        return self.field_row(body, row, label, widget, hint)
 
     def combo(self, body, row, label, variable, values, hint=None):
-        widget = ctk.CTkComboBox(body, variable=variable, values=values, state="readonly", fg_color=FIELD, border_color=BORDER,
-                                 button_color=BORDER)
-        return self.field(body, row, label, widget, hint)
+        widget = ctk.CTkComboBox(body, variable=variable, values=list(values), state="readonly", fg_color=FIELD,
+                                 border_color=BORDER, button_color=BORDER)
+        return self.field_row(body, row, label, widget, hint)
 
     def switch(self, body, row, text, variable):
         widget = ctk.CTkSwitch(body, text=text, variable=variable)
@@ -325,13 +451,20 @@ class NocttyEditorApp(ctk.CTk):
         return widget
 
     def slider(self, body, row, label, variable, low, high, steps=None, fmt=None):
-        fmt = fmt or (lambda value: str(value) + "%")
-        value_label = ctk.CTkLabel(body, text="", text_color=MUTED, width=48)
-        widget = ctk.CTkSlider(body, from_=low, to=high, number_of_steps=steps or high - low, variable=variable)
-        self.field(body, row, label, widget, keep_column=True)
+        fmt = fmt or (lambda value: str(round(value)) + "%")
+        value_label = ctk.CTkLabel(body, text="", text_color=MUTED, width=52)
+        widget = ctk.CTkSlider(body, from_=low, to=high, number_of_steps=steps or int(high - low), variable=variable)
+        self.field_row(body, row, label, widget, keep_column=True)
         value_label.grid(row=row, column=2, sticky="e")
         variable.trace_add("write", lambda *args: value_label.configure(text=fmt(variable.get())))
         return widget
+
+    def listbox(self, parent, height=12, width=None, font=("Segoe UI", 11)):
+        return tkinter.Listbox(
+            parent, bg=FIELD, fg=TEXT, selectbackground=ACCENT, selectforeground="white", borderwidth=0,
+            highlightthickness=1, highlightbackground=BORDER, activestyle="none", exportselection=False, font=font,
+            height=height, **({"width": width} if width else {}),
+        )
 
     def make_preview(self, parent, height=8):
         text = tkinter.Text(parent, height=height, relief="flat", borderwidth=0, highlightthickness=0, wrap="none",
@@ -347,68 +480,124 @@ class NocttyEditorApp(ctk.CTk):
 
     # ------------------------------------------------------------ pages
     def build_appearance(self, page):
-        font = self.card(page, "Font", "Noctty uses one font for every profile.")
-        search = ctk.CTkEntry(font, textvariable=self.font_search_var, placeholder_text="Search fonts", fg_color=FIELD, border_color=BORDER)
-        self.field(font, 0, "Search", search)
+        font = self.card(page, "Font", "Noctty uses one font for every profile. Extra font-family lines are fallbacks "
+                                       "for glyphs the main font lacks; they are kept as they are.")
+        search_row = ctk.CTkFrame(font, fg_color="transparent")
+        search_row.grid_columnconfigure(0, weight=1)
+        search = ctk.CTkEntry(search_row, textvariable=self.font_search_var, placeholder_text="Search fonts",
+                              fg_color=FIELD, border_color=BORDER)
+        search.grid(row=0, column=0, sticky="ew")
         search.bind("<KeyRelease>", lambda event: self.refresh_fonts())
-        nerd = ctk.CTkSwitch(font, text="Nerd Fonts only", variable=self.nerd_only_var, command=self.refresh_fonts)
-        self.field(font, 1, "Filter", nerd)
-        self.font_count_var = ctk.StringVar(value="0 fonts")
-        ctk.CTkLabel(font, textvariable=self.font_count_var, text_color=MUTED).grid(row=1, column=2, sticky="e")
-        self.font_combo = ctk.CTkComboBox(font, variable=self.font_var, values=[], command=lambda choice: None, state="readonly",
-                                          fg_color=FIELD, border_color=BORDER, button_color=BORDER)
-        self.field(font, 2, "Family", self.font_combo)
+        ctk.CTkSwitch(search_row, text="Nerd Fonts only", variable=self.nerd_only_var, command=self.refresh_fonts).grid(
+            row=0, column=1, padx=(10, 0))
+        self.field_row(font, 0, "Search", search_row)
+        self.font_count_var = ctk.StringVar(value="loading fonts...")
+        self.font_list = self.listbox(font, height=7)
+        self.field_row(font, 1, "Family", self.font_list, keep_column=True)
+        ctk.CTkLabel(font, textvariable=self.font_count_var, text_color=MUTED).grid(row=1, column=2, sticky="ne", pady=5)
+        self.font_list.bind("<<ListboxSelect>>", lambda event: self.font_picked())
+        ctk.CTkLabel(font, textvariable=self.font_var, text_color=TEXT, font=("Segoe UI", 12, "bold"), anchor="w").grid(
+            row=2, column=1, sticky="w")
+        self.entry(font, 3, "Fallback fonts", self.font_fallback_var, "comma separated")
 
         size = ctk.CTkFrame(font, fg_color="transparent")
         ctk.CTkButton(size, text="\u2212", width=34, fg_color=HOVER, command=lambda: self.font_size_step(-1)).pack(side="left")
-        self.font_size_entry = ctk.CTkEntry(size, textvariable=self.font_size_var, width=64, justify="center", fg_color=FIELD, border_color=BORDER)
+        self.font_size_entry = ctk.CTkEntry(size, textvariable=self.font_size_var, width=64, justify="center", fg_color=FIELD,
+                                            border_color=BORDER)
         self.font_size_entry.pack(side="left", padx=6)
         ctk.CTkButton(size, text="+", width=34, fg_color=HOVER, command=lambda: self.font_size_step(1)).pack(side="left")
-        self.field(font, 3, "Size", size)
+        self.field_row(font, 4, "Size", size)
         self.font_size_entry.bind("<Up>", lambda event: self.font_size_step(1))
         self.font_size_entry.bind("<Down>", lambda event: self.font_size_step(-1))
+        self.make_preview(font, height=9).grid(row=5, column=0, columnspan=3, sticky="ew", pady=(10, 0))
 
-        preview = self.make_preview(font, height=9)
-        preview.grid(row=4, column=0, columnspan=3, sticky="ew", pady=(10, 0))
+        self.add_field("font-family", self.font_var, live=True, getter=self.font_values, setter=self.set_font_values)
+        self.font_var.trace_add("write", lambda *args: self.on_change("font-family"))
+        self.font_fallback_var.trace_add("write", lambda *args: self.on_change("font-family"))
+        self.add_field("font-size", self.font_size_var, "int", fallback="13", low=4, high=200, live=True, label="Font size")
 
         text = self.card(page, "Text rendering", "How glyphs are drawn. Applies to every profile.")
-        self.slider(text, 0, "Minimum contrast", self.min_contrast_var, 1.0, 10.0, steps=90, fmt=lambda v: format(round(v, 1), ".1f"))
-        self.slider(text, 1, "Faint text opacity", self.faint_opacity_var, 0, 100)
-        self.switch(text, 2, "Thicker font strokes", self.thicken_var)
-        self.slider(text, 3, "Stroke strength", self.thicken_strength_var, 0, 255, fmt=str)
-        self.combo(text, 4, "Alpha blending", self.alpha_blending_var, ["native", "linear", "linear-corrected"],
+        contrast = ctk.DoubleVar(value=1.0)
+        self.slider(text, 0, "Minimum contrast", contrast, 1.0, 21.0, steps=200, fmt=lambda v: format(round(v, 1), ".1f"))
+        self.add_field("minimum-contrast", contrast, "float", fallback="1", low=1.0, high=21.0, live=True)
+        faint = ctk.IntVar(value=50)
+        self.slider(text, 1, "Faint text opacity", faint, 0, 100)
+        self.add_field("faint-opacity", faint, "percent", fallback="0.5", low=0, high=100, live=True)
+        thicken = ctk.BooleanVar(value=False)
+        self.switch(text, 2, "Thicker font strokes", thicken)
+        self.add_field("font-thicken", thicken, "bool", fallback="false", live=True)
+        strength = ctk.IntVar(value=255)
+        self.slider(text, 3, "Stroke strength", strength, 0, 255, fmt=lambda v: str(round(v)))
+        self.add_field("font-thicken-strength", strength, "int", fallback="255", low=0, high=255, live=True)
+        blending = ctk.StringVar()
+        self.combo(text, 4, "Alpha blending", blending, self.choices("alpha-blending", ["native", "linear", "linear-corrected"]),
                    "linear-corrected looks like native without fringes")
+        self.add_field("alpha-blending", blending, fallback="linear-corrected")
 
-        window = self.card(page, "Window")
+        window = self.card(page, "Window", "Size is in cells; 0 lets Noctty pick.")
         size_row = ctk.CTkFrame(window, fg_color="transparent")
-        ctk.CTkEntry(size_row, textvariable=self.width_var, width=70, justify="center", fg_color=FIELD, border_color=BORDER).pack(side="left")
+        width, height = ctk.StringVar(), ctk.StringVar()
+        ctk.CTkEntry(size_row, textvariable=width, width=70, justify="center", fg_color=FIELD, border_color=BORDER).pack(side="left")
         ctk.CTkLabel(size_row, text="\u00d7", text_color=MUTED).pack(side="left", padx=8)
-        ctk.CTkEntry(size_row, textvariable=self.height_var, width=70, justify="center", fg_color=FIELD, border_color=BORDER).pack(side="left")
-        self.field(window, 0, "Size", size_row, "columns \u00d7 rows")
+        ctk.CTkEntry(size_row, textvariable=height, width=70, justify="center", fg_color=FIELD, border_color=BORDER).pack(side="left")
+        self.field_row(window, 0, "Size", size_row, "columns \u00d7 rows")
+        self.add_field("window-width", width, "int", fallback="0", low=0, high=1000, label="Window columns")
+        self.add_field("window-height", height, "int", fallback="0", low=0, high=500, label="Window rows")
         pad_row = ctk.CTkFrame(window, fg_color="transparent")
-        ctk.CTkEntry(pad_row, textvariable=self.padding_x_var, width=70, justify="center", fg_color=FIELD, border_color=BORDER).pack(side="left")
+        pad_x, pad_y = ctk.StringVar(), ctk.StringVar()
+        ctk.CTkEntry(pad_row, textvariable=pad_x, width=70, justify="center", fg_color=FIELD, border_color=BORDER).pack(side="left")
         ctk.CTkLabel(pad_row, text="\u00d7", text_color=MUTED).pack(side="left", padx=8)
-        ctk.CTkEntry(pad_row, textvariable=self.padding_y_var, width=70, justify="center", fg_color=FIELD, border_color=BORDER).pack(side="left")
-        self.field(window, 1, "Padding", pad_row, "x \u00d7 y (px)")
-        self.combo(window, 2, "Decorations", self.decoration_var, ["auto", "none", "client"])
-        self.combo(window, 3, "Window theme", self.window_theme_var, ["auto", "system", "light", "dark", "ghostty"])
+        ctk.CTkEntry(pad_row, textvariable=pad_y, width=70, justify="center", fg_color=FIELD, border_color=BORDER).pack(side="left")
+        self.field_row(window, 1, "Padding", pad_row, "x \u00d7 y (px)")
+        self.add_field("window-padding-x", pad_x, "int", fallback="2", low=0, high=200, label="Padding X", live=True)
+        self.add_field("window-padding-y", pad_y, "int", fallback="2", low=0, high=200, label="Padding Y", live=True)
+        for row, (key, label, fallback, values) in enumerate((
+            ("window-decoration", "Decorations", "auto", ["auto", "none", "client", "server"]),
+            ("window-theme", "Window theme", "auto", ["auto", "system", "light", "dark", "ghostty"]),
+            ("window-show-tab-bar", "Tab bar", "auto", ["auto", "always", "never"]),
+        ), start=2):
+            variable = ctk.StringVar()
+            self.combo(window, row, label, variable, self.choices(key, values))
+            self.add_field(key, variable, fallback=fallback)
 
         glass = self.card(page, "Transparency", "Needs the OpenGL renderer.")
-        self.slider(glass, 0, "Background opacity", self.opacity_var, 10, 100)
-        self.switch(glass, 1, "Apply opacity to colored cells", self.opacity_cells_var)
-        self.slider(glass, 2, "Unfocused split", self.split_opacity_var, 15, 100)
+        opacity = ctk.IntVar(value=100)
+        self.slider(glass, 0, "Background opacity", opacity, 10, 100)
+        self.add_field("background-opacity", opacity, "percent", fallback="1", low=10, high=100, live=True)
+        cells = ctk.BooleanVar(value=False)
+        self.switch(glass, 1, "Apply opacity to colored cells", cells)
+        self.add_field("background-opacity-cells", cells, "bool", fallback="false", live=True)
+        split = ctk.IntVar(value=70)
+        self.slider(glass, 2, "Unfocused split", split, 15, 100)
+        self.add_field("unfocused-split-opacity", split, "percent", fallback="0.7", low=15, high=100, live=True)
 
     def build_theme(self, page):
-        chooser = self.card(page, "Theme")
-        row = ctk.CTkFrame(chooser, fg_color="transparent")
-        row.grid_columnconfigure(1, weight=1)
-        ctk.CTkButton(row, text="\u25c0", width=34, fg_color=HOVER, command=lambda: self.theme_step(-1)).grid(row=0, column=0)
-        self.theme_combo = ctk.CTkComboBox(row, variable=self.theme_var, values=[], command=lambda choice: None, state="readonly",
-                                           fg_color=FIELD, border_color=BORDER, button_color=BORDER)
-        self.theme_combo.grid(row=0, column=1, sticky="ew", padx=6)
-        ctk.CTkButton(row, text="\u25b6", width=34, fg_color=HOVER, command=lambda: self.theme_step(1)).grid(row=0, column=2)
-        self.field(chooser, 0, "Theme", row)
-        self.make_preview(chooser, height=9).grid(row=1, column=0, columnspan=3, sticky="ew", pady=(10, 0))
+        chooser = self.card(page, "Theme", "Bundled Noctty themes plus the ones in your themes folder. Type to filter; "
+                                           "arrow keys preview the next one.")
+        search = ctk.CTkEntry(chooser, textvariable=self.theme_search_var, placeholder_text="Search themes", fg_color=FIELD,
+                              border_color=BORDER)
+        self.field_row(chooser, 0, "Search", search)
+        search.bind("<KeyRelease>", lambda event: self.refresh_theme_list())
+        self.theme_count_var = ctk.StringVar(value="loading themes...")
+        self.theme_list = self.listbox(chooser, height=8)
+        self.field_row(chooser, 1, "Theme", self.theme_list, keep_column=True)
+        ctk.CTkLabel(chooser, textvariable=self.theme_count_var, text_color=MUTED).grid(row=1, column=2, sticky="ne", pady=5)
+        self.theme_list.bind("<<ListboxSelect>>", lambda event: self.theme_picked())
+        ctk.CTkLabel(chooser, textvariable=self.theme_var, text_color=TEXT, font=("Segoe UI", 12, "bold"), anchor="w").grid(
+            row=2, column=1, sticky="w")
+        pair = ctk.CTkFrame(chooser, fg_color="transparent")
+        pair.grid_columnconfigure(1, weight=1)
+        ctk.CTkSwitch(pair, text="Use another theme in light mode", variable=self.follow_system_var).grid(row=0, column=0, sticky="w")
+        ctk.CTkEntry(pair, textvariable=self.light_theme_var, placeholder_text="light theme", fg_color=FIELD,
+                     border_color=BORDER).grid(row=0, column=1, sticky="ew", padx=8)
+        ctk.CTkButton(pair, text="Use selected", width=110, fg_color=HOVER,
+                      command=lambda: self.light_theme_var.set(self.selected_theme_in_list() or self.light_theme_var.get())).grid(
+            row=0, column=2)
+        self.field_row(chooser, 3, "Light mode", pair)
+        self.make_preview(chooser, height=9).grid(row=4, column=0, columnspan=3, sticky="ew", pady=(10, 0))
+        self.add_field("theme", self.theme_var, live=True, getter=self.theme_values, setter=self.set_theme_values)
+        for variable in (self.theme_var, self.light_theme_var, self.follow_system_var):
+            variable.trace_add("write", lambda *args: self.on_change("theme"))
 
         palette = self.card(page, "Palette", "Click a swatch to change a color, then save the result as a new theme.")
         self.palette_labels = {
@@ -433,67 +622,172 @@ class NocttyEditorApp(ctk.CTk):
                                        highlightbackground=BORDER, highlightcolor=TEXT, cursor="hand2")
                 button.pack(side="left", padx=3)
                 button.bind("<Button-1>", lambda event, selected=key: self.edit_palette_color(selected))
-                button.bind("<Enter>", lambda event, selected=key: self.palette_info.set(self.palette_labels[selected] + "  " + self.palette_values[selected]))
+                button.bind("<Enter>", lambda event, selected=key: self.palette_info.set(
+                    self.palette_labels[selected] + "  " + self.palette_values[selected]))
                 button.bind("<Leave>", lambda event: self.palette_info.set("Hover a swatch"))
                 self.palette_buttons[key] = button
-            self.field(palette, row_index, title, holder)
+            self.field_row(palette, row_index, title, holder)
         ctk.CTkLabel(palette, textvariable=self.palette_info, text_color=MUTED).grid(row=3, column=1, sticky="w", pady=(4, 0))
+        ctk.CTkButton(palette, text="Undo palette edits", width=150, fg_color=HOVER, command=self.reset_palette).grid(
+            row=3, column=2, sticky="e")
 
         extended = self.card(page, "Extended palette", "Derive the 256-color palette from the 16 base colors, so apps using it follow the theme.")
-        self.switch(extended, 0, "Generate the extended palette", self.palette_generate_var)
-        self.switch(extended, 1, "Invert generated colors (light/dark friendly)", self.palette_harmonious_var)
+        generate, harmonious = ctk.BooleanVar(value=False), ctk.BooleanVar(value=False)
+        self.switch(extended, 0, "Generate the extended palette", generate)
+        self.switch(extended, 1, "Invert generated colors (light/dark friendly)", harmonious)
+        self.add_field("palette-generate", generate, "bool", fallback="false", live=True)
+        self.add_field("palette-harmonious", harmonious, "bool", fallback="false", live=True)
 
         save = self.card(page, "Save as a new theme", "The source theme is never overwritten. New themes go to the noctty themes folder.")
         name = ctk.CTkEntry(save, textvariable=self.new_theme_var, placeholder_text="My theme", fg_color=FIELD, border_color=BORDER)
-        self.field(save, 0, "Name", name)
+        self.field_row(save, 0, "Name", name, keep_column=True)
         ctk.CTkButton(save, text="Save theme", width=130, fg_color=GREEN, command=self.save_theme_as_new).grid(row=0, column=2, padx=(4, 0))
 
-    def build_effects(self, page):
-        cursor = self.card(page, "Cursor")
-        self.combo(cursor, 0, "Style", self.cursor_style_var, ["block", "bar", "underline", "block_hollow"])
-        self.switch(cursor, 1, "Blink", self.cursor_blink_var)
-        self.slider(cursor, 2, "Opacity", self.cursor_opacity_var, 10, 100)
-        self.switch(cursor, 3, "Click in a prompt to move the cursor", self.cursor_click_var)
+    def build_shaders(self, page):
+        gallery = self.card(page, "Gallery", "Pick a shader to see what it does. Scenes already include the cursor trail, "
+                                             "so use one scene on its own; post effects such as crt-lite or neon-glow can follow it.")
+        gallery.grid_columnconfigure(1, weight=1)
+        self.shader_list = self.listbox(gallery, height=14, width=28)
+        self.shader_list.grid(row=0, column=0, rowspan=3, sticky="ns", padx=(0, 14))
+        self.shader_list.bind("<<ListboxSelect>>", lambda event: self.shader_picked())
+        self.shader_image = ctk.CTkLabel(gallery, text="", width=480, height=270, fg_color=FIELD, corner_radius=6)
+        self.shader_image.grid(row=0, column=1, sticky="w")
+        self.shader_desc = ctk.CTkLabel(gallery, text="", text_color=MUTED, justify="left", wraplength=560, anchor="w")
+        self.shader_desc.grid(row=1, column=1, sticky="w", pady=(8, 4))
+        buttons = ctk.CTkFrame(gallery, fg_color="transparent")
+        buttons.grid(row=2, column=1, sticky="w")
+        ctk.CTkButton(buttons, text="Use only this", width=120, fg_color=GREEN, command=self.shader_use_only).pack(side="left")
+        ctk.CTkButton(buttons, text="Add to chain", width=120, fg_color=HOVER, command=self.shader_add).pack(side="left", padx=6)
+        ctk.CTkButton(buttons, text="Open file", width=90, fg_color=HOVER, command=self.shader_open).pack(side="left")
 
-        shader = self.card(page, "Cursor shader", "GLSL effect drawn over the terminal. Needs OpenGL 4.3; pick none to turn it off.")
-        self.shader_combo = self.combo(shader, 0, "Shader", self.shader_var, ["none"])
-        self.switch(shader, 1, "Animate", self.shader_animation_var)
+        chain = self.card(page, "Active shaders", "Noctty runs every custom-shader line in order, each one on the output of the last.")
+        chain.grid_columnconfigure(1, weight=1)
+        self.chain_list = self.listbox(chain, height=4)
+        self.chain_list.grid(row=0, column=0, columnspan=2, sticky="ew")
+        chain_buttons = ctk.CTkFrame(chain, fg_color="transparent")
+        chain_buttons.grid(row=1, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        for text, command in (("Remove", self.chain_remove), ("\u25b2", lambda: self.chain_move(-1)),
+                              ("\u25bc", lambda: self.chain_move(1)), ("None", self.chain_clear)):
+            ctk.CTkButton(chain_buttons, text=text, width=70 if len(text) > 1 else 34, fg_color=HOVER, command=command).pack(
+                side="left", padx=(0, 6))
+        animation_row = ctk.CTkFrame(chain, fg_color="transparent")
+        animation_row.grid(row=2, column=0, columnspan=3, sticky="w", pady=(10, 0))
+        ctk.CTkLabel(animation_row, text="Animation", width=100, anchor="w").pack(side="left")
+        ctk.CTkComboBox(animation_row, variable=self.shader_animation_var, values=["true", "false", "always"], state="readonly",
+                        width=110, fg_color=FIELD, border_color=BORDER, button_color=BORDER).pack(side="left")
+        ctk.CTkLabel(animation_row, text="true = redraw while focused, always = also when unfocused, false = static shaders only",
+                     text_color=MUTED).pack(side="left", padx=10)
+        self.add_field("custom-shader", None, live=True, getter=self.chain_values, setter=self.set_chain_values)
+        self.add_field("custom-shader-animation", self.shader_animation_var, fallback="true", live=True)
+
+        self.tune_card = self.card(page, "Tune the selected shader",
+                                   "Edits the constants at the top of the installed shader file. A copy of the original goes to "
+                                   "backups\\shaders first. The installer resets packaged shaders, so use Save as copy for variants you want to keep.")
+        self.tune_card.grid_columnconfigure(1, weight=1)
+        self.tune_body = ctk.CTkFrame(self.tune_card, fg_color="transparent")
+        self.tune_body.grid(row=0, column=0, columnspan=3, sticky="ew")
+        self.tune_body.grid_columnconfigure(1, weight=1)
+        tune_buttons = ctk.CTkFrame(self.tune_card, fg_color="transparent")
+        tune_buttons.grid(row=1, column=0, columnspan=3, sticky="e", pady=(10, 0))
+        ctk.CTkButton(tune_buttons, text="Restore pack version", width=160, fg_color=HOVER, command=self.tune_restore).pack(side="left", padx=6)
+        ctk.CTkButton(tune_buttons, text="Save as copy...", width=130, fg_color=HOVER, command=self.tune_save_copy).pack(side="left", padx=6)
+        ctk.CTkButton(tune_buttons, text="Apply to shader", width=140, fg_color=GREEN, command=lambda: self.tune_apply()).pack(side="left")
+
+    def build_effects(self, page):
+        cursor = self.card(page, "Cursor", "Keep the opacity at 100% with the shipped cursor shaders; they need the real cursor.")
+        style = ctk.StringVar()
+        self.combo(cursor, 0, "Style", style, self.choices("cursor-style", ["block", "bar", "underline", "block_hollow"]))
+        self.add_field("cursor-style", style, fallback="block", live=True)
+        blink = ctk.BooleanVar(value=True)
+        self.switch(cursor, 1, "Blink", blink)
+        self.add_field("cursor-style-blink", blink, "bool", fallback="true")
+        opacity = ctk.IntVar(value=100)
+        self.slider(cursor, 2, "Opacity", opacity, 10, 100)
+        self.add_field("cursor-opacity", opacity, "percent", fallback="1", low=10, high=100, live=True)
+        click = ctk.BooleanVar(value=True)
+        self.switch(cursor, 3, "Click in a prompt to move the cursor", click)
+        self.add_field("cursor-click-to-move", click, "bool", fallback="true")
 
         image = self.card(page, "Background image", "PNG or JPEG behind the text. Needs OpenGL; large images cost video memory in every tab.")
         path_row = ctk.CTkFrame(image, fg_color="transparent")
         path_row.grid_columnconfigure(0, weight=1)
-        ctk.CTkEntry(path_row, textvariable=self.bg_image_var, placeholder_text="none", fg_color=FIELD, border_color=BORDER).grid(row=0, column=0, sticky="ew")
-        ctk.CTkButton(path_row, text="Browse", width=80, fg_color=HOVER, command=self.browse_background_image).grid(row=0, column=1, padx=(6, 0))
-        ctk.CTkButton(path_row, text="Clear", width=64, fg_color=HOVER, command=lambda: self.bg_image_var.set("")).grid(row=0, column=2, padx=(6, 0))
-        self.field(image, 0, "Image", path_row)
-        self.slider(image, 1, "Image opacity", self.bg_image_opacity_var, 0, 100)
-        self.combo(image, 2, "Fit", self.bg_image_fit_var, ["contain", "cover", "stretch", "none"])
-        self.combo(image, 3, "Position", self.bg_image_position_var,
-                   ["center", "top-left", "top-center", "top-right", "center-left", "center-right", "bottom-left", "bottom-center", "bottom-right"])
-        self.switch(image, 4, "Repeat to fill empty space", self.bg_image_repeat_var)
+        image_var = ctk.StringVar()
+        ctk.CTkEntry(path_row, textvariable=image_var, placeholder_text="none", fg_color=FIELD, border_color=BORDER).grid(
+            row=0, column=0, sticky="ew")
+        ctk.CTkButton(path_row, text="Browse", width=80, fg_color=HOVER, command=lambda: self.browse_background_image(image_var)).grid(
+            row=0, column=1, padx=(6, 0))
+        ctk.CTkButton(path_row, text="Clear", width=64, fg_color=HOVER, command=lambda: image_var.set("")).grid(row=0, column=2, padx=(6, 0))
+        self.field_row(image, 0, "Image", path_row)
+        self.add_field("background-image", image_var, live=True)
+        image_opacity = ctk.IntVar(value=100)
+        self.slider(image, 1, "Image opacity", image_opacity, 0, 200)
+        self.add_field("background-image-opacity", image_opacity, "percent", fallback="1", low=0, high=200, live=True)
+        for row, (key, label, fallback, values) in enumerate((
+            ("background-image-fit", "Fit", "contain", ["contain", "cover", "stretch", "none"]),
+            ("background-image-position", "Position", "center",
+             ["center", "top-left", "top-center", "top-right", "center-left", "center-right", "bottom-left", "bottom-center",
+              "bottom-right"]),
+        ), start=2):
+            variable = ctk.StringVar()
+            self.combo(image, row, label, variable, self.choices(key, values))
+            self.add_field(key, variable, fallback=fallback, live=True)
+        repeat = ctk.BooleanVar(value=False)
+        self.switch(image, 4, "Repeat to fill empty space", repeat)
+        self.add_field("background-image-repeat", repeat, "bool", fallback="false", live=True)
+
+        behavior = self.card(page, "Behavior")
+        for row, (key, label, fallback, values) in enumerate((
+            ("copy-on-select", "Copy on select", "false", ["false", "true", "clipboard"]),
+            ("right-click-action", "Right click", "context-menu", ["context-menu", "paste", "copy", "copy-or-paste", "ignore"]),
+            ("confirm-close-surface", "Confirm close", "true", ["true", "false", "always"]),
+            ("window-save-state", "Restore session", "default", ["default", "never", "always"]),
+        )):
+            variable = ctk.StringVar()
+            self.combo(behavior, row, label, variable, self.choices(key, values))
+            self.add_field(key, variable, fallback=fallback)
+        for row, (key, text, fallback) in enumerate((
+            ("mouse-hide-while-typing", "Hide the mouse while typing", "false"),
+            ("quit-after-last-window-closed", "Quit when the last window closes", "true"),
+        ), start=4):
+            variable = ctk.BooleanVar(value=fallback == "true")
+            self.switch(behavior, row, text, variable)
+            self.add_field(key, variable, "bool", fallback=fallback)
 
         quick = self.card(page, "Quick terminal")
-        self.combo(quick, 0, "Position", self.quick_position_var, ["top", "bottom", "left", "right", "center"])
-        self.entry(quick, 1, "Size", self.quick_size_var, "e.g. 40%")
-        self.entry(quick, 2, "Animation", self.quick_animation_var, "seconds")
+        position = ctk.StringVar()
+        self.combo(quick, 0, "Position", position, self.choices("quick-terminal-position", ["top", "bottom", "left", "right", "center"]))
+        self.add_field("quick-terminal-position", position, fallback="top")
+        quick_size, quick_animation = ctk.StringVar(), ctk.StringVar()
+        self.entry(quick, 1, "Size", quick_size, "e.g. 40%")
+        self.add_field("quick-terminal-size", quick_size)
+        self.entry(quick, 2, "Animation", quick_animation, "seconds")
+        self.add_field("quick-terminal-animation-duration", quick_animation, fallback="0.2")
 
         overlay = self.card(page, "Resize overlay")
-        self.combo(overlay, 0, "Show", self.resize_overlay_var, ["always", "after-first", "never"])
-        self.entry(overlay, 1, "Duration", self.resize_duration_var, "e.g. 750ms")
+        show, duration = ctk.StringVar(), ctk.StringVar()
+        self.combo(overlay, 0, "Show", show, self.choices("resize-overlay", ["always", "after-first", "never"]))
+        self.add_field("resize-overlay", show, fallback="after-first")
+        self.entry(overlay, 1, "Duration", duration, "e.g. 750ms")
+        self.add_field("resize-overlay-duration", duration, fallback="750ms")
 
         render = self.card(page, "Rendering")
-        self.switch(render, 0, "VSync (off = lower input latency, may tear)", self.vsync_var)
-        self.switch(render, 1, "Balance the padding on all four edges", self.padding_balance_var)
-        self.combo(render, 2, "Padding color", self.padding_color_var, ["background", "extend", "extend-always"])
+        vsync, balance = ctk.BooleanVar(value=True), ctk.BooleanVar(value=False)
+        self.switch(render, 0, "VSync (off = lower input latency, may tear)", vsync)
+        self.add_field("window-vsync", vsync, "bool", fallback="true")
+        self.switch(render, 1, "Balance the padding on all four edges", balance)
+        self.add_field("window-padding-balance", balance, "bool", fallback="false", live=True)
+        padding_color = ctk.StringVar()
+        self.combo(render, 2, "Padding color", padding_color, self.choices("window-padding-color", ["background", "extend", "extend-always"]))
+        self.add_field("window-padding-color", padding_color, fallback="background", live=True)
 
     def build_profiles(self, page):
         note = ctk.CTkFrame(page, fg_color="transparent")
         note.pack(fill="x", padx=14, pady=(0, 4))
         ctk.CTkLabel(
-            note, justify="left", wraplength=800, text_color=MUTED,
+            note, justify="left", wraplength=860, text_color=MUTED,
             text=("Noctty has no per-profile font or theme (unlike Windows Terminal): those are global. "
                   "Here you manage what Noctty does support per profile: name, command, start folder, environment, "
-                  "order, hidden and default."),
+                  "order, hidden and default. Detected profiles (WSL, Git Bash, Visual Studio...) can be reordered and hidden."),
         ).pack(anchor="w", padx=4)
 
         wrap = ctk.CTkFrame(page, fg_color="transparent")
@@ -528,155 +822,333 @@ class NocttyEditorApp(ctk.CTk):
         ctk.CTkLabel(right, textvariable=self.profile_ref_var, text_color=MUTED).grid(row=0, column=1, sticky="w")
         self.profile_name_entry = self.entry(right, 1, "Name", self.profile_name_var, "shown in the picker")
         self.profile_command_entry = ctk.CTkTextbox(right, height=84, wrap="word", fg_color=FIELD, border_width=1, border_color=BORDER)
-        self.field(right, 2, "Command", self.profile_command_entry)
+        self.field_row(right, 2, "Command", self.profile_command_entry)
         self.profile_command_entry.bind("<KeyRelease>", lambda event: self.profile_form_changed())
         self.profile_cwd_entry = self.entry(right, 3, "Start folder", self.profile_cwd_var, "blank = home")
         self.profile_env_box = ctk.CTkTextbox(right, height=90, fg_color=FIELD, border_width=1, border_color=BORDER)
-        self.field(right, 4, "Environment", self.profile_env_box, "KEY=VALUE per line")
+        self.field_row(right, 4, "Environment", self.profile_env_box, "KEY=VALUE per line")
         self.profile_env_box.bind("<KeyRelease>", lambda event: self.profile_form_changed())
         self.profile_default_switch = ctk.CTkSwitch(right, text="Default profile (new tabs and windows)", variable=self.profile_default_var)
         self.profile_default_switch.grid(row=5, column=0, columnspan=3, sticky="w", pady=(10, 4))
         self.profile_hidden_switch = ctk.CTkSwitch(right, text="Hide from the picker", variable=self.profile_hidden_var)
         self.profile_hidden_switch.grid(row=6, column=0, columnspan=3, sticky="w", pady=4)
+        for variable in (self.profile_name_var, self.profile_cwd_var, self.profile_default_var, self.profile_hidden_var):
+            variable.trace_add("write", lambda *args: self.profile_form_changed())
 
-    def build_backups(self, page):
-        body = self.card(page, "Recovery points", "Every apply, save and restore keeps a copy of the previous config. The newest 20 are kept; live previews only make one per session.")
+    def build_all(self, page):
+        body = self.card(page, "Every Noctty setting", "The full list from `noctty +show-config --default --docs`. "
+                                                       "Saving here writes that one key right away (validated, then reloaded). "
+                                                       "Leave the value empty to go back to the default. Keys with several "
+                                                       "lines (keybind, palette, env...) take one value per line.", expand=True)
         body.grid_columnconfigure(0, weight=0)
         body.grid_columnconfigure(1, weight=1)
-        self.backup_list = tkinter.Listbox(
-            body, bg=FIELD, fg=TEXT, selectbackground=ACCENT, selectforeground="white", borderwidth=0, highlightthickness=1,
-            highlightbackground=BORDER, activestyle="none", exportselection=False, font=("Segoe UI", 10), width=36, height=16,
-        )
+        search_row = ctk.CTkFrame(body, fg_color="transparent")
+        search_row.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 8))
+        search_row.grid_columnconfigure(0, weight=1)
+        search = ctk.CTkEntry(search_row, textvariable=self.all_search_var, placeholder_text="Search names and docs",
+                              fg_color=FIELD, border_color=BORDER)
+        search.grid(row=0, column=0, sticky="ew")
+        search.bind("<KeyRelease>", lambda event: self.refresh_all_keys())
+        ctk.CTkSwitch(search_row, text="Only keys in my config", variable=self.all_only_set_var,
+                      command=self.refresh_all_keys).grid(row=0, column=1, padx=(10, 0))
+        self.all_list = self.listbox(body, height=26, width=34, font=("Consolas", 10))
+        self.all_list.grid(row=1, column=0, sticky="ns", padx=(0, 12))
+        self.all_list.bind("<<ListboxSelect>>", lambda event: self.all_picked())
+        right = ctk.CTkFrame(body, fg_color="transparent")
+        right.grid(row=1, column=1, sticky="nsew")
+        right.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(right, textvariable=self.all_title_var, font=("Consolas", 15, "bold"), anchor="w").grid(row=0, column=0, sticky="w")
+        self.all_doc = ctk.CTkTextbox(right, height=260, wrap="word", fg_color=FIELD, border_width=1, border_color=BORDER,
+                                      font=("Segoe UI", 11))
+        self.all_doc.grid(row=1, column=0, sticky="nsew", pady=(6, 6))
+        ctk.CTkLabel(right, textvariable=self.all_default_var, text_color=MUTED, anchor="w", justify="left", wraplength=640).grid(
+            row=2, column=0, sticky="w")
+        ctk.CTkLabel(right, text="Value in your config", anchor="w").grid(row=3, column=0, sticky="w", pady=(8, 2))
+        self.all_value = ctk.CTkTextbox(right, height=110, wrap="none", fg_color=FIELD, border_width=1, border_color=BORDER,
+                                        font=("Consolas", 12))
+        self.all_value.grid(row=4, column=0, sticky="ew")
+        buttons = ctk.CTkFrame(right, fg_color="transparent")
+        buttons.grid(row=5, column=0, sticky="e", pady=(8, 0))
+        ctk.CTkButton(buttons, text="Reset to default", width=140, fg_color=HOVER, command=lambda: self.all_save(reset=True)).pack(
+            side="left", padx=6)
+        ctk.CTkButton(buttons, text="Save this setting", width=150, fg_color=GREEN, command=self.all_save).pack(side="left")
+
+    def build_backups(self, page):
+        body = self.card(page, "Recovery points", "Every save and restore keeps a copy of the previous config; nothing is "
+                                                  "written when nothing changed. The newest backups are kept; live previews "
+                                                  "only make one per session.")
+        body.grid_columnconfigure(0, weight=0)
+        body.grid_columnconfigure(1, weight=1)
+        self.backup_list = self.listbox(body, height=18, width=40, font=("Segoe UI", 10))
         self.backup_list.grid(row=0, column=0, sticky="ns", padx=(0, 10))
         self.backup_list.bind("<<ListboxSelect>>", lambda event: self.show_backup_details())
-        self.backup_details = ctk.CTkTextbox(body, height=300, fg_color=FIELD, border_width=1, border_color=BORDER,
-                                              font=("Consolas", 12))
+        self.backup_details = ctk.CTkTextbox(body, height=340, fg_color=FIELD, border_width=1, border_color=BORDER,
+                                             font=("Consolas", 12))
         self.backup_details.grid(row=0, column=1, sticky="nsew")
         buttons = ctk.CTkFrame(body, fg_color="transparent")
         buttons.grid(row=1, column=0, columnspan=2, sticky="e", pady=(10, 0))
         ctk.CTkButton(buttons, text="Refresh", width=90, fg_color=HOVER, command=self.refresh_backups).pack(side="left", padx=6)
         ctk.CTkButton(buttons, text="Restore selected", width=150, fg_color=RED, command=self.restore_backup).pack(side="left")
 
-    # ------------------------------------------------------------ variable wiring
-    def bind_traces(self):
-        keyed = (
-            (self.font_var, "font-family"), (self.font_size_var, "font-size"), (self.theme_var, "theme"),
-            (self.opacity_var, "background-opacity"), (self.split_opacity_var, "unfocused-split-opacity"),
-            (self.cursor_style_var, "cursor-style"), (self.shader_var, "custom-shader"),
-            (self.width_var, None), (self.height_var, None), (self.padding_x_var, None), (self.padding_y_var, None),
-            (self.decoration_var, None), (self.window_theme_var, None), (self.opacity_cells_var, None),
-            (self.cursor_blink_var, None), (self.shader_animation_var, None), (self.quick_position_var, None),
-            (self.quick_size_var, None), (self.quick_animation_var, None), (self.resize_overlay_var, None),
-            (self.resize_duration_var, None),
-            (self.cursor_opacity_var, "cursor-opacity"), (self.cursor_click_var, None),
-            (self.bg_image_var, "background-image"), (self.bg_image_opacity_var, "background-image-opacity"),
-            (self.bg_image_fit_var, None), (self.bg_image_position_var, None), (self.bg_image_repeat_var, None),
-            (self.min_contrast_var, "minimum-contrast"), (self.thicken_var, "font-thicken"),
-            (self.thicken_strength_var, "font-thicken-strength"), (self.faint_opacity_var, "faint-opacity"),
-            (self.palette_generate_var, None), (self.palette_harmonious_var, None), (self.alpha_blending_var, None),
-            (self.vsync_var, None), (self.padding_balance_var, None), (self.padding_color_var, None),
-        )
-        for variable, key in keyed:
-            variable.trace_add("write", lambda *args, key=key: self.on_change(key))
-        for variable in (self.profile_name_var, self.profile_cwd_var,
-                         self.profile_default_var, self.profile_hidden_var):
-            variable.trace_add("write", lambda *args: self.profile_form_changed())
-        self.bind_arrow_navigation(self.font_combo, self.font_step)
-        self.bind_arrow_navigation(self.theme_combo, self.theme_step)
+    # ------------------------------------------------------------ sync with the file on disk
+    def sync_fields(self, force=False, force_keys=()):
+        """Show the file as it is now. Fields with unsaved edits keep them unless forced."""
+        self.model.reload()
+        text = self.model.config.text
+        self.synced_hash = self.model.config.loaded_hash
+        self.file_sig = self.file_signature()
+        disk = parse_config(text)
+        self.loading = True
+        try:
+            for key, field in self.fields.items():
+                if not force and key not in force_keys and field.dirty():
+                    continue  # the draft wins; apply() checks whether the disk changed too
+                field.disk = disk.get(key, [])
+                field.set(field.disk or self.default_values(key))
+                try:
+                    field.shown = field.get()
+                except ValueError:
+                    field.shown = list(field.disk)
+            if force or "profiles" in force_keys or not self.profiles_dirty():
+                self.load_profiles(self.selected_ref())
+                self.profile_base_text = text
+                self.profile_baseline = self.profile_snapshot()
+        finally:
+            self.loading = False
+        self.refresh_fonts()
+        self.update_preview_font()
+        if self.palette_theme != self.theme_var.get().strip() and not self.palette_has_changes():
+            self.load_palette()
+        self.refresh_shader_list()
+        if self.current_page == "all":
+            self.all_picked(keep_draft=True)
+        self.refresh_dirty_state()
 
-    def bind_arrow_navigation(self, combo, step):
-        for widget in (combo, *combo.winfo_children()):
-            if widget.winfo_class() != "Menu":
-                widget.bind("<Up>", lambda event: step(-1))
-                widget.bind("<Down>", lambda event: step(1))
+    def file_signature(self):
+        try:
+            stat = self.config_path.stat()
+            return stat.st_mtime_ns, stat.st_size
+        except OSError:
+            return None
+
+    def watch_file(self):
+        """Pick up saves from Noctty Settings or a text editor without losing the draft."""
+        self.after(1000, self.watch_file)
+        if self.live_running or self.loading:
+            return
+        signature = self.file_signature()
+        if signature == self.file_sig:
+            return
+        self.file_sig = signature
+        try:
+            if self.model.disk_hash() == self.synced_hash:
+                return
+            before = parse_config(self.model.config.text)
+            self.sync_fields()
+        except OSError:
+            return  # mid-write by another program; the next tick sees the finished file
+        after = parse_config(self.model.config.text)
+        keys = sorted(key for key in set(before) | set(after) if not same_values(before.get(key, []), after.get(key, [])))
+        kept = [key for key in keys if key in self.fields and self.fields[key].dirty()]
+        message = "Loaded changes saved outside this editor: " + (", ".join(keys[:6]) or "formatting only")
+        if kept:
+            message += ". Your unsaved edits to " + ", ".join(kept) + " were kept; Apply asks which to use."
+        self.status_var.set(message)
 
     def on_change(self, key):
-        if self.loading or self.reverting:
+        if self.loading or self.reverting or key not in self.fields:
             return
         if key == "theme" and not self.theme_var_changed():
             return
-        if key in ("font-family", "font-size"):
+        if key == "font-family" or key == "font-size":
             self.update_preview_font()
-        if key in self.LIVE_KEYS:
-            self.schedule_live_apply(key)
+        if key == "custom-shader":
+            self.refresh_shader_list()
+        if self.fields[key].live and self.live_var.get():
+            self.schedule_live_apply()
         self.refresh_dirty_state()
 
-    def live_getter(self, key):
-        return {
-            "font-family": lambda: self.font_var.get().strip(),
-            "font-size": lambda: self.integer(self.font_size_var, "Font size", 6, 72),
-            "theme": lambda: self.theme_var.get().strip(),
-            "background-opacity": lambda: round(self.opacity_var.get() / 100, 2),
-            "unfocused-split-opacity": lambda: round(self.split_opacity_var.get() / 100, 2),
-            "cursor-style": lambda: self.cursor_style_var.get(),
-            "custom-shader": self.shader_value,
-            "cursor-opacity": lambda: round(self.cursor_opacity_var.get() / 100, 2),
-            "background-image": lambda: self.bg_image_var.get().strip() or None,
-            "background-image-opacity": lambda: round(self.bg_image_opacity_var.get() / 100, 2),
-            "minimum-contrast": lambda: format(round(self.min_contrast_var.get(), 1), "g"),
-            "font-thicken": lambda: "true" if self.thicken_var.get() else "false",
-            "font-thicken-strength": lambda: self.thicken_strength_var.get(),
-            "faint-opacity": lambda: round(self.faint_opacity_var.get() / 100, 2),
-        }[key]
+    def pending_changes(self, live_only=False):
+        changes, base = {}, {}
+        for key, field in self.fields.items():
+            if live_only and not field.live:
+                continue
+            if field.dirty():
+                changes[key] = field.get()  # ValueError for half-typed numbers
+                base[key] = list(field.disk)
+        return changes, base
 
-    def schedule_live_apply(self, key):
-        self.live_pending.add(key)
+    def profiles_dirty(self):
+        if not self.profile_items and not self.profile_baseline:
+            return False
+        return json.dumps(self.profile_snapshot(), sort_keys=True) != json.dumps(self.profile_baseline, sort_keys=True)
+
+    def refresh_dirty_state(self):
+        keys = [key for key, field in self.fields.items() if field.dirty()]
+        if self.profiles_dirty():
+            keys.append("profiles")
+        if self.palette_has_changes():
+            keys.append("palette")
+        self.dirty_var.set(("\u25cf " + str(len(keys)) + " unsaved") if keys else "")
+        return keys
+
+    # ------------------------------------------------------------ live preview
+    def schedule_live_apply(self):
         if self.live_job is not None:
             self.after_cancel(self.live_job)
-        self.live_job = self.after(150, self.apply_live_settings)
+        self.live_job = self.after(350, self.apply_live_settings)
 
     def apply_live_settings(self):
         self.live_job = None
+        if not self.live_var.get():
+            return
         if self.live_running:  # one write at a time; try again when it finishes
-            self.live_job = self.after(150, self.apply_live_settings)
+            self.live_job = self.after(200, self.apply_live_settings)
             return
-        pending, self.live_pending = self.live_pending, set()
-        updates = {}
-        for key in pending:
-            try:
-                updates[key] = self.live_getter(key)()
-            except ValueError:
-                pass  # half-typed number: wait for a valid one
-        if not updates:
+        try:
+            changes, base = self.pending_changes(live_only=True)
+        except ValueError:
+            return  # half-typed number: wait for a valid one
+        if not changes:
             return
-        if self.model.external_changed():
-            self.status_var.set("Live preview paused: the config changed outside this editor")
-            return
-        # validate + write + reload spawn two noctty processes (~0.7 s): keep them off the UI thread
+        # validate + write + reload spawn two noctty processes: keep them off the UI thread
         self.live_running = True
         self.live_result = None
-        self.status_var.set("Applying " + ", ".join(sorted(updates)) + "...")
-        threading.Thread(target=self.live_worker, args=(updates, not self.live_backed_up), daemon=True).start()
+        self.status_var.set("Previewing " + ", ".join(sorted(changes)) + "...")
+        threading.Thread(target=self.live_worker, args=(changes, base, not self.live_backed_up), daemon=True).start()
         self.after(60, self.poll_live)
 
-    def live_worker(self, updates, backup):
+    def live_worker(self, changes, base, backup):
         try:
-            self.live_result = (updates, self.model.apply(updates, reload=True, backup=backup), None)
+            self.live_result = (changes, self.model.apply(changes, reload=True, backup=backup, base=base), None)
         except (ConfigError, ValueError, OSError, subprocess.SubprocessError) as error:
-            self.live_result = (updates, None, error)
+            self.live_result = (changes, None, error)
 
     def poll_live(self):
+        if not self.live_running:
+            return
         if self.live_result is None:
             self.after(60, self.poll_live)
             return
-        updates, result, error = self.live_result
+        changes, result, error = self.live_result
         self.live_result = None
         self.live_running = False
-        if error:
-            self.status_var.set("Live preview failed")
-            messagebox.showerror("Live preview", str(error))
+        if isinstance(error, ConflictError):
+            self.status_var.set("Live preview skipped: " + ", ".join(getattr(error, "keys", [])) +
+                                " also changed outside this editor. Apply decides which value wins.")
             return
-        self.live_backed_up = True
-        self.baseline.update(updates)
-        self.refresh_dirty_state()
-        reloaded = result["reload"].returncode == 0
-        self.status_var.set("Applied: " + ", ".join(sorted(updates)) if reloaded else "Saved, but Noctty did not reload")
+        if error:
+            self.status_var.set("Live preview failed: " + str(error).splitlines()[0][:160])
+            return
+        if result["written"]:
+            self.live_backed_up = self.live_backed_up or result["backup"] is not None
+        self.mark_applied(changes)
+        reloaded = result["reload"] is None or result["reload"].returncode == 0
+        self.status_var.set("Previewing: " + ", ".join(sorted(changes)) if reloaded else "Saved, but Noctty did not reload")
+
+    def mark_applied(self, changes):
+        for key, values in changes.items():
+            field = self.fields[key]
+            if same_values(self.safe_get(field), values):  # the widget did not move on while the write ran
+                field.shown = as_values(values)
+        self.sync_fields()
+
+    @staticmethod
+    def safe_get(field):
+        try:
+            return field.get()
+        except ValueError:
+            return None
 
     def settle_live(self):
         """Wait for a background live write before anything else touches the config file."""
+        if self.live_job is not None:
+            self.after_cancel(self.live_job)
+            self.live_job = None
         while self.live_running:
-            self.update()
+            self.update()  # runs poll_live, which ends the wait
             time.sleep(0.02)
+
+    # ------------------------------------------------------------ apply
+    def apply(self, reload=True):
+        self.settle_live()
+        try:
+            changes, base = self.pending_changes()
+            profile_state = self.profile_state() if self.profiles_dirty() else None
+        except ValueError as error:
+            messagebox.showerror("Noctty Config Editor", str(error))
+            return False
+        if not changes and not profile_state:
+            self.status_var.set("Nothing to save" + ("; save palette edits as a new theme" if self.palette_has_changes() else ""))
+            return True
+        overwrite = False
+        dropped = []
+        while True:
+            try:
+                self.status_var.set("Validating and writing config...")
+                self.update_idletasks()
+                result = self.model.apply(changes, overwrite_external=overwrite, reload=reload, profile_state=profile_state,
+                                          base=base, base_text=self.profile_base_text)
+                break
+            except ConflictError as error:
+                keys = getattr(error, "keys", None)
+                if not keys:
+                    messagebox.showerror("Noctty Config Editor", str(error))
+                    return False
+                answer = messagebox.askyesnocancel(
+                    "Changed in two places",
+                    "These settings were also changed outside this editor (Noctty Settings or a text editor) "
+                    "after it read them:\n\n    " + ", ".join(keys) +
+                    "\n\nYes: use the values from this editor\nNo: keep the values on disk\nCancel: do nothing yet",
+                )
+                if answer is None:
+                    self.status_var.set("Nothing saved")
+                    return False
+                if answer:
+                    overwrite = True
+                    continue
+                for key in keys:
+                    changes.pop(key, None)
+                    base.pop(key, None)
+                    if key == "profiles":
+                        profile_state = None
+                dropped = keys
+                if not changes and not profile_state:
+                    self.sync_fields(force_keys=dropped)
+                    self.status_var.set("Kept the disk values of " + ", ".join(dropped))
+                    return True
+            except (ConfigError, ValueError, OSError) as error:
+                self.status_var.set("Error")
+                messagebox.showerror("Noctty Config Editor", str(error))
+                return False
+        if profile_state:
+            self.profile_baseline = self.profile_snapshot()
+        for key, values in changes.items():
+            self.fields[key].shown = as_values(values)
+        self.sync_fields(force_keys=dropped + (["profiles"] if profile_state else []))
+        self.refresh_backups()
+        if not result["written"]:
+            self.status_var.set("Already up to date")
+        elif reload and result["reload"].returncode != 0:
+            self.status_var.set("Saved; Noctty reload failed")
+            messagebox.showwarning("Saved without reload", "The config was saved, but Noctty did not reload it.\n"
+                                                           "Open Noctty and press Ctrl+Shift+,.")
+        else:
+            self.status_var.set(("Applied: " if reload else "Saved: ") + ", ".join(result["changed_keys"]))
+        return True
+
+    def discard(self):
+        self.settle_live()
+        keys = self.refresh_dirty_state()
+        if keys and not messagebox.askyesno("Discard changes", "Discard unsaved edits (" + ", ".join(keys) + ") and reload from disk?"):
+            return
+        try:
+            self.palette_values = dict(self.palette_baseline)
+            self.sync_fields(force=True)
+            self.load_palette()
+            self.status_var.set("Loaded config from disk")
+        except OSError as error:
+            messagebox.showerror("Discard", str(error))
 
     # ------------------------------------------------------------ fonts & previews
     def load_catalog(self):
@@ -687,25 +1159,36 @@ class NocttyEditorApp(ctk.CTk):
         self.after(150, self.poll_catalog)
 
     def catalog_worker(self):
-        for name, load in (("fonts", self.cli.list_fonts), ("themes", self.cli.list_themes)):
+        for name, load in (("themes", self.cli.list_themes), ("fonts", self.cli.list_fonts)):
             try:
                 self.catalog[name] = load()
             except (ConfigError, OSError, subprocess.SubprocessError) as error:
                 self.catalog[name + "_error"] = str(error) or type(error).__name__
-        self.catalog["done"] = True
+            self.catalog[name + "_done"] = True
 
     def poll_catalog(self):
-        if not self.catalog.get("done"):
+        if self.catalog.get("themes_done") and not self.themes and "themes" in self.catalog:
+            self.themes = self.catalog["themes"]
+            self.refresh_theme_list()
+        if not self.catalog.get("fonts_done"):
             self.after(150, self.poll_catalog)
             return
         self.fonts = self.catalog.get("fonts", [])
-        self.themes = self.catalog.get("themes", [])
         self.refresh_fonts()
-        self.theme_combo.configure(values=self.themes)
         errors = [self.catalog[key] for key in ("fonts_error", "themes_error") if key in self.catalog]
         if errors:
             messagebox.showerror("Fonts and themes", "\n".join(errors))
-        self.status_var.set("Ready")
+        if self.status_var.get().startswith("Loading"):
+            self.status_var.set("Ready")
+
+    def font_values(self):
+        primary = self.font_var.get().strip()
+        fallbacks = [name.strip() for name in self.font_fallback_var.get().split(",") if name.strip()]
+        return ([primary] if primary else []) + fallbacks
+
+    def set_font_values(self, values):
+        self.font_var.set(values[0] if values else "")
+        self.font_fallback_var.set(", ".join(values[1:]))
 
     def refresh_fonts(self):
         search = self.font_search_var.get().strip().lower()
@@ -713,10 +1196,21 @@ class NocttyEditorApp(ctk.CTk):
         if search:
             fonts = [font for font in fonts if search in font.lower()]
         current = self.font_var.get()
-        if current and current not in fonts:
+        if current and current not in fonts and not search:
             fonts = [current] + fonts
-        self.font_combo.configure(values=fonts)
-        self.font_count_var.set(str(len(fonts)) + " fonts")
+        self.font_list.delete(0, "end")
+        for font in fonts:
+            self.font_list.insert("end", font)
+        if current in fonts:
+            index = fonts.index(current)
+            self.font_list.selection_set(index)
+            self.font_list.see(index)
+        self.font_count_var.set((str(len(fonts)) + " fonts") if self.fonts else "loading fonts...")
+
+    def font_picked(self):
+        selection = self.font_list.curselection()
+        if selection:
+            self.font_var.set(self.font_list.get(selection[0]))
 
     def update_preview_font(self):
         try:
@@ -735,35 +1229,65 @@ class NocttyEditorApp(ctk.CTk):
                 text.tag_configure("c" + str(index), foreground=color)
                 text.tag_configure("b" + str(index), background=color)
 
-    def font_step(self, direction):
-        values = list(self.font_combo.cget("values"))
-        if values:
-            self.font_var.set(cycle_choice(values, self.font_var.get(), direction))
-        return "break"
-
     def font_size_step(self, direction):
-        self.font_size_var.set(str(step_number(self.font_size_var.get(), direction, 6, 72)))
+        self.font_size_var.set(str(step_number(self.font_size_var.get(), direction, 4, 200)))
         return "break"
 
     # ------------------------------------------------------------ theme & palette
+    def theme_values(self):
+        main = self.theme_var.get().strip()
+        light = self.light_theme_var.get().strip()
+        if self.follow_system_var.get() and light and main:
+            return ["light:" + light + ",dark:" + main]
+        return [main] if main else []
+
+    def set_theme_values(self, values):
+        dark, light = split_theme(values[-1] if values else "")
+        self.theme_var.set(dark or light)
+        self.light_theme_var.set(light if dark else "")
+        self.follow_system_var.set(bool(light and dark))
+        self.select_theme_in_list()
+
+    def refresh_theme_list(self):
+        search = self.theme_search_var.get().strip().lower()
+        themes = [theme for theme in self.themes if search in theme.lower()] if search else list(self.themes)
+        self.theme_list.delete(0, "end")
+        for theme in themes:
+            self.theme_list.insert("end", theme)
+        self.theme_count_var.set(str(len(themes)) + " themes")
+        self.select_theme_in_list()
+
+    def select_theme_in_list(self):
+        values = self.theme_list.get(0, "end")
+        current = self.theme_var.get().strip()
+        self.theme_list.selection_clear(0, "end")
+        if current in values:
+            index = values.index(current)
+            self.theme_list.selection_set(index)
+            self.theme_list.see(index)
+
+    def selected_theme_in_list(self):
+        selection = self.theme_list.curselection()
+        return self.theme_list.get(selection[0]) if selection else None
+
+    def theme_picked(self):
+        name = self.selected_theme_in_list()
+        if name and name != self.theme_var.get():
+            self.theme_var.set(name)
+
     def theme_var_changed(self):
-        """True when the new theme should go on to apply; asks first if palette edits would be lost."""
+        """True when the change should go on to apply; asks first if palette edits would be lost."""
         name = self.theme_var.get().strip()
         if name == self.palette_theme:
-            return False
+            return True  # only the light-mode part changed
         if self.palette_has_changes() and not messagebox.askyesno("Unsaved palette", "Discard palette edits and switch themes?"):
             self.reverting = True
             self.theme_var.set(self.palette_theme or name)
             self.reverting = False
+            self.select_theme_in_list()
             return False
         self.load_palette()
         return True
-
-    def theme_step(self, direction):
-        values = list(self.theme_combo.cget("values"))
-        if values:
-            self.theme_var.set(cycle_choice(values, self.theme_var.get(), direction))
-        return "break"
 
     def load_palette(self):
         theme_name = self.theme_var.get().strip()
@@ -799,14 +1323,16 @@ class NocttyEditorApp(ctk.CTk):
         self.status_var.set("Palette changed; save it as a new theme to keep it")
         self.refresh_dirty_state()
 
+    def reset_palette(self):
+        self.palette_values = dict(self.palette_baseline)
+        self.update_palette_buttons()
+        self.refresh_dirty_state()
+
     def palette_has_changes(self):
         return self.palette_values != self.palette_baseline
 
     def save_theme_as_new(self):
         self.settle_live()
-        if self.live_job is not None:
-            self.after_cancel(self.live_job)
-            self.live_job = None
         if not self.palette_source_path:
             messagebox.showerror("Save theme", "The current theme has no readable source file.")
             return
@@ -815,267 +1341,393 @@ class NocttyEditorApp(ctk.CTk):
         except ValueError as error:
             messagebox.showerror("Save theme", str(error))
             return
-        resolution = self.resolve_external_change()
-        if resolution in ("cancel", "disk"):
-            return
-        created_path = None
         try:
             created_path, slug = save_new_theme(self.palette_source_path, self.palette_values, slug, self.config_path.parent / "themes")
-            self.status_var.set("Validating new theme...")
-            result = self.model.apply({"theme": slug}, overwrite_external=resolution == "keep", reload=True)
-        except (ConfigError, OSError, ValueError) as error:
-            if created_path:
-                created_path.unlink(missing_ok=True)
-            self.status_var.set("Theme save failed")
+        except (OSError, ValueError) as error:
             messagebox.showerror("Save theme", str(error))
             return
-        try:
-            self.themes = self.cli.list_themes()
-            self.theme_combo.configure(values=self.themes)
-        except ConfigError as error:
-            messagebox.showwarning("Theme list", str(error))
-        self.reverting = True
-        self.theme_var.set(slug)
-        self.reverting = False
-        self.baseline["theme"] = slug
+        self.palette_baseline = dict(self.palette_values)  # the edits now live in the new theme
+        if slug not in self.themes:
+            self.themes = sorted(self.themes + [slug], key=str.lower)
+        self.theme_var.set(slug)  # applies through the normal path (live preview or the next Apply)
+        self.refresh_theme_list()
         self.new_theme_var.set("")
         self.load_palette()
-        self.refresh_dirty_state()
-        self.refresh_backups()
-        if result["reload"].returncode != 0:
-            self.status_var.set("Theme saved; Noctty reload failed")
-            messagebox.showwarning("Theme saved", "The theme was saved, but Noctty did not reload it.")
-        else:
-            self.status_var.set("Theme saved: " + slug)
+        self.status_var.set("Theme saved: " + str(created_path) + ("" if self.live_var.get() else "; press Apply to use it"))
 
-    # ------------------------------------------------------------ shader
+    # ------------------------------------------------------------ shaders
     def shader_dir(self):
         return self.config_path.parent / "shaders"
 
-    def shader_value(self):
-        name = self.shader_var.get()
-        if name in ("", "none"):
-            return None
-        local = self.shader_dir() / name
-        return str(local) if local.is_file() else name  # anything else is an external path from the config
-
-    def shader_name(self, value):
-        if not value:
-            return "none"
+    def shader_entry_name(self, value):
+        """Display name of a custom-shader value: the file name for shaders in our folder, else the path."""
         path = Path(value)
-        # a path into any "shaders" folder that has a same-named file in ours is one of our shaders
-        return path.name if path.parent.name.lower() == "shaders" and (self.shader_dir() / path.name).is_file() else value
-
-    # ------------------------------------------------------------ load / collect / apply
-    def populate(self):
-        if self.live_job is not None:
-            self.after_cancel(self.live_job)
-            self.live_job = None
-        self.live_pending = set()
-        self.loading = True
-        config = self.model.config
-        self.font_var.set(config.get("font-family", "FantasqueSansM Nerd Font"))
-        self.font_size_var.set(config.get("font-size", "14"))
-        self.theme_var.set(config.get("theme", "wt-cobalt-neon"))
-        self.width_var.set(config.get("window-width", "120"))
-        self.height_var.set(config.get("window-height", "40"))
-        self.padding_x_var.set(config.get("window-padding-x", "12"))
-        self.padding_y_var.set(config.get("window-padding-y", "12"))
-        self.decoration_var.set(config.get("window-decoration", "auto"))
-        self.window_theme_var.set(config.get("window-theme", "auto"))
-        self.opacity_var.set(self.percent(config.get("background-opacity", "1"), 100))
-        self.opacity_cells_var.set(config.get("background-opacity-cells", "false") == "true")
-        self.split_opacity_var.set(self.percent(config.get("unfocused-split-opacity", "1"), 100))
-        self.cursor_style_var.set(config.get("cursor-style", "block"))
-        self.cursor_blink_var.set(config.get("cursor-style-blink", "true") == "true")
-        shader = self.shader_name(config.get("custom-shader", ""))
-        shaders = ["none"] + [path.name for path in list_shaders(self.config_path)]
-        if shader not in shaders:
-            shaders.append(shader)
-        self.shader_combo.configure(values=shaders)
-        self.shader_var.set(shader)
-        self.shader_animation_var.set(config.get("custom-shader-animation", "false") == "true")
-        self.cursor_opacity_var.set(self.percent(config.get("cursor-opacity", "1"), 100))
-        self.cursor_click_var.set(config.get("cursor-click-to-move", "true") == "true")
-        self.bg_image_var.set(config.get("background-image", ""))
-        self.bg_image_opacity_var.set(self.percent(config.get("background-image-opacity", "1"), 100))
-        self.bg_image_fit_var.set(config.get("background-image-fit", "contain"))
-        self.bg_image_position_var.set(config.get("background-image-position", "center"))
-        self.bg_image_repeat_var.set(config.get("background-image-repeat", "false") == "true")
-        try:
-            self.min_contrast_var.set(float(config.get("minimum-contrast", "1")))
-        except ValueError:
-            self.min_contrast_var.set(1.0)
-        self.thicken_var.set(config.get("font-thicken", "false") == "true")
-        self.thicken_strength_var.set(self.integer_or(config.get("font-thicken-strength", "255"), 255))
-        self.faint_opacity_var.set(self.percent(config.get("faint-opacity", "0.5"), 50))
-        self.palette_generate_var.set(config.get("palette-generate", "false") == "true")
-        self.palette_harmonious_var.set(config.get("palette-harmonious", "false") == "true")
-        self.alpha_blending_var.set(config.get("alpha-blending", "linear-corrected"))
-        self.vsync_var.set(config.get("window-vsync", "true") == "true")
-        self.padding_balance_var.set(config.get("window-padding-balance", "false") == "true")
-        self.padding_color_var.set(config.get("window-padding-color", "background"))
-        self.quick_position_var.set(config.get("quick-terminal-position", "top"))
-        self.quick_size_var.set(config.get("quick-terminal-size", "40%"))
-        self.quick_animation_var.set(config.get("quick-terminal-animation-duration", "0.2"))
-        self.resize_overlay_var.set(config.get("resize-overlay", "after-first"))
-        self.resize_duration_var.set(config.get("resize-overlay-duration", "750ms"))
-        self.refresh_fonts()
-        self.update_preview_font()
-        self.load_palette()
-        self.load_profiles()
-        self.baseline = self.collect_updates()
-        self.profile_baseline = self.profile_snapshot()
-        self.loading = False
-        self.refresh_dirty_state()
-        self.status_var.set("Ready")
-
-    @staticmethod
-    def integer_or(value, default):
-        try:
-            return int(value)
-        except ValueError:
-            return default
-
-    def browse_background_image(self):
-        chosen = filedialog.askopenfilename(title="Background image", filetypes=[("PNG or JPEG", "*.png *.jpg *.jpeg")])
-        if chosen:
-            self.bg_image_var.set(str(Path(chosen)))
-
-    @staticmethod
-    def percent(value, default):
-        try:
-            number = float(value)
-            if number <= 1:
-                number *= 100
-            return max(0, min(100, round(number)))
-        except ValueError:
-            return default
-
-    def integer(self, variable, label, minimum, maximum):
-        try:
-            value = int(variable.get())
-        except (ValueError, tkinter.TclError):
-            raise ValueError(label + " must be a whole number.")
-        if value < minimum or value > maximum:
-            raise ValueError(label + " must be between " + str(minimum) + " and " + str(maximum) + ".")
+        local = self.shader_dir() / path.name
+        if path.parent.name.lower() == "shaders" and local.is_file():
+            return path.name
         return value
 
-    def collect_updates(self):
-        if not self.font_var.get().strip():
-            raise ValueError("Choose a font family.")
-        if not self.theme_var.get().strip():
-            raise ValueError("Choose a theme.")
-        return {
-            "font-family": self.font_var.get().strip(),
-            "font-size": self.integer(self.font_size_var, "Font size", 6, 72),
-            "theme": self.theme_var.get().strip(),
-            "window-width": self.integer(self.width_var, "Window columns", 20, 500),
-            "window-height": self.integer(self.height_var, "Window rows", 5, 200),
-            "window-padding-x": self.integer(self.padding_x_var, "Padding X", 0, 100),
-            "window-padding-y": self.integer(self.padding_y_var, "Padding Y", 0, 100),
-            "window-decoration": self.decoration_var.get(),
-            "window-theme": self.window_theme_var.get(),
-            "background-opacity": round(self.opacity_var.get() / 100, 2),
-            "background-opacity-cells": "true" if self.opacity_cells_var.get() else "false",
-            "unfocused-split-opacity": round(self.split_opacity_var.get() / 100, 2),
-            "cursor-style": self.cursor_style_var.get(),
-            "cursor-style-blink": "true" if self.cursor_blink_var.get() else "false",
-            "custom-shader": self.shader_value(),
-            "custom-shader-animation": "true" if self.shader_animation_var.get() else "false",
-            "cursor-opacity": round(self.cursor_opacity_var.get() / 100, 2),
-            "cursor-click-to-move": "true" if self.cursor_click_var.get() else "false",
-            "background-image": self.bg_image_var.get().strip() or None,
-            "background-image-opacity": round(self.bg_image_opacity_var.get() / 100, 2),
-            "background-image-fit": self.bg_image_fit_var.get(),
-            "background-image-position": self.bg_image_position_var.get(),
-            "background-image-repeat": "true" if self.bg_image_repeat_var.get() else "false",
-            "minimum-contrast": format(round(self.min_contrast_var.get(), 1), "g"),
-            "font-thicken": "true" if self.thicken_var.get() else "false",
-            "font-thicken-strength": self.thicken_strength_var.get(),
-            "faint-opacity": round(self.faint_opacity_var.get() / 100, 2),
-            "alpha-blending": self.alpha_blending_var.get(),
-            "window-vsync": "true" if self.vsync_var.get() else "false",
-            "window-padding-balance": "true" if self.padding_balance_var.get() else "false",
-            "window-padding-color": self.padding_color_var.get(),
-            "palette-generate": "true" if self.palette_generate_var.get() else "false",
-            "palette-harmonious": "true" if self.palette_harmonious_var.get() else "false",
-            "quick-terminal-position": self.quick_position_var.get(),
-            "quick-terminal-size": self.quick_size_var.get().strip(),
-            "quick-terminal-animation-duration": self.quick_animation_var.get().strip(),
-            "resize-overlay": self.resize_overlay_var.get(),
-            "resize-overlay-duration": self.resize_duration_var.get().strip(),
-        }
+    def chain_values(self):
+        values = []
+        for name in self.shader_chain:
+            local = self.shader_dir() / name
+            values.append(str(local) if local.is_file() else name)
+        return values
 
-    def refresh_dirty_state(self):
+    def set_chain_values(self, values):
+        self.shader_chain = [self.shader_entry_name(value) for value in values]
+        self.refresh_chain_list()
+
+    def refresh_chain_list(self):
+        selection = self.chain_list.curselection()
+        self.chain_list.delete(0, "end")
+        for index, name in enumerate(self.shader_chain, start=1):
+            self.chain_list.insert("end", str(index) + ".  " + name)
+        if not self.shader_chain:
+            self.chain_list.insert("end", "(no shader)")
+        if selection and selection[0] < len(self.shader_chain):
+            self.chain_list.selection_set(selection[0])
+
+    def refresh_shader_list(self):
+        names = [path.name for path in list_shaders(self.config_path)]
+        selected = self.selected_shader()
+        self.shader_list.delete(0, "end")
+        for name in names:
+            self.shader_list.insert("end", ("\u25cf " if name in self.shader_chain else "   ") + name[:-5])
+        self.shader_names = names
+        target = selected or (self.shader_chain[0] if self.shader_chain and self.shader_chain[0] in names else None)
+        if target in names:
+            index = names.index(target)
+            self.shader_list.selection_set(index)
+            self.shader_list.see(index)
+            if target != self.tune_shader:
+                self.shader_picked()
+        self.refresh_chain_list()
+
+    def selected_shader(self):
+        selection = self.shader_list.curselection()
+        names = getattr(self, "shader_names", [])
+        return names[selection[0]] if selection and selection[0] < len(names) else None
+
+    def shader_picked(self):
+        name = self.selected_shader()
+        if not name:
+            return
+        path = self.shader_dir() / name
         try:
-            self.dirty = (
-                self.collect_updates() != self.baseline
-                or self.palette_has_changes()
-                or json.dumps(self.profile_snapshot(), sort_keys=True) != json.dumps(self.profile_baseline, sort_keys=True)
-            )
-        except ValueError:
-            self.dirty = True
-        self.dirty_var.set("\u25cf Unsaved changes" if self.dirty else "")
+            text = read_text(path)
+        except OSError as error:
+            self.shader_desc.configure(text=str(error))
+            return
+        info = shader_info(text)
+        badge = "animated: needs custom-shader-animation = true" if info["animated"] else "static: works with animation off"
+        self.shader_desc.configure(text=(info["description"] or name) + "\n\n" + badge)
+        image = self.shader_thumbnail(Path(name).stem)
+        self.shader_image.configure(image=image, text="" if image else "no preview image for " + Path(name).stem)
+        self.build_tune_controls(name, text)
 
-    def resolve_external_change(self):
-        if not self.model.external_changed():
-            return "none"
-        answer = messagebox.askyesnocancel(
-            "External config change",
-            "The config changed outside this editor.\n\nKeep the GUI draft and overwrite disk?\n(No = load the disk version)",
-        )
-        if answer is None:
-            return "cancel"
-        if answer:
-            return "keep"
-        self.model.reload()
-        self.populate()
-        self.status_var.set("Loaded config from disk")
-        return "disk"
+    def shader_thumbnail(self, stem):
+        if stem in self.shader_images:
+            return self.shader_images[stem]
+        path = SCREENSHOTS / (stem + ".jpg")
+        image = None
+        if Image is not None and path.is_file():
+            try:
+                image = ctk.CTkImage(dark_image=Image.open(path), size=(480, 270))
+            except OSError:
+                image = None
+        self.shader_images[stem] = image
+        return image
 
-    def apply(self, reload=True):
-        self.settle_live()
-        if self.live_job is not None:
-            self.after_cancel(self.live_job)
-            self.live_job = None
-        try:
-            updates = self.collect_updates()
-            profile_state = self.profile_state()
-            resolution = self.resolve_external_change()
-            if resolution in ("cancel", "disk"):
-                return
-            self.status_var.set("Validating and writing config...")
-            self.update_idletasks()
-            result = self.model.apply(updates, overwrite_external=resolution == "keep", reload=reload, profile_state=profile_state)
-            self.baseline = updates
-            selected = self.selected_ref()
-            self.loading = True
-            self.load_profiles(selected)
-            self.loading = False
-            self.profile_baseline = self.profile_snapshot()
-            self.refresh_dirty_state()
-            self.refresh_backups()
-            if reload and result["reload"].returncode != 0:
-                self.status_var.set("Saved; Noctty reload failed")
-                messagebox.showwarning("Saved without reload", "The config was saved, but Noctty did not reload it.\nOpen Noctty and press Ctrl+Shift+,.")
+    def set_chain(self, chain, message):
+        self.shader_chain = chain
+        animated = False
+        for name in chain:
+            try:
+                animated = animated or shader_info(read_text(self.shader_dir() / name))["animated"]
+            except OSError:
+                pass
+        if animated and self.shader_animation_var.get() == "false":
+            self.shader_animation_var.set("true")
+            message += "; animation turned on because the shader needs it"
+        self.refresh_shader_list()
+        self.on_change("custom-shader")
+        self.status_var.set(message)
+
+    def shader_use_only(self):
+        name = self.selected_shader()
+        if name:
+            self.set_chain([name], "Shader: " + name)
+
+    def shader_add(self):
+        name = self.selected_shader()
+        if name and name not in self.shader_chain:
+            self.set_chain(self.shader_chain + [name], "Added " + name)
+
+    def shader_open(self):
+        name = self.selected_shader()
+        if name:
+            try:
+                os.startfile(self.shader_dir() / name)
+            except OSError as error:
+                messagebox.showerror("Open shader", str(error))
+
+    def chain_selected(self):
+        selection = self.chain_list.curselection()
+        return selection[0] if selection and selection[0] < len(self.shader_chain) else None
+
+    def chain_remove(self):
+        index = self.chain_selected()
+        if index is not None:
+            chain = list(self.shader_chain)
+            removed = chain.pop(index)
+            self.set_chain(chain, "Removed " + removed)
+
+    def chain_move(self, direction):
+        index = self.chain_selected()
+        if index is None or not 0 <= index + direction < len(self.shader_chain):
+            return
+        chain = list(self.shader_chain)
+        chain[index], chain[index + direction] = chain[index + direction], chain[index]
+        self.set_chain(chain, "Reordered shaders")
+        self.chain_list.selection_set(index + direction)
+
+    def chain_clear(self):
+        self.set_chain([], "No shader")
+
+    # ------------------------------------------------------------ shader tuning
+    def build_tune_controls(self, name, text):
+        for child in self.tune_body.winfo_children():
+            child.destroy()
+        self.tune_shader = name
+        self.tune_vars = {}
+        constants = shader_constants(text)
+        if not constants:
+            ctk.CTkLabel(self.tune_body, text="This shader has no tunable constants.", text_color=MUTED).grid(row=0, column=0, sticky="w")
+            return
+        for row, constant in enumerate(constants):
+            name_label = constant["name"].lower().replace("_", " ")
+            ctk.CTkLabel(self.tune_body, text=name_label, anchor="w", width=150).grid(row=row, column=0, sticky="w", pady=3)
+            kind, value = constant["type"], constant["value"]
+            if kind == "vec3":
+                swatch = tkinter.Frame(self.tune_body, width=60, height=24, bg=self.vec3_hex(value), highlightthickness=1,
+                                       highlightbackground=BORDER, cursor="hand2")
+                swatch.grid(row=row, column=1, sticky="w", pady=3)
+                holder = {"value": tuple(value)}
+                swatch.bind("<Button-1>", lambda event, n=constant["name"], s=swatch, h=holder: self.tune_pick_color(n, s, h))
+                self.tune_vars[constant["name"]] = ("vec3", holder)
             else:
-                self.status_var.set("Applied" if reload else "Saved")
-        except (ConfigError, ValueError, OSError) as error:
-            self.status_var.set("Error")
-            messagebox.showerror("Noctty Config Editor", str(error))
+                variable = ctk.StringVar(value=str(value) if kind == "int" else fmt_number(value, 4))
+                cell = ctk.CTkFrame(self.tune_body, fg_color="transparent")
+                cell.grid(row=row, column=1, sticky="ew", pady=3)
+                cell.grid_columnconfigure(0, weight=1)
+                if kind == "float":
+                    magnitude = abs(value)
+                    high = max(1.0, magnitude * 3.0)
+                    low = -high if value < 0 else 0.0
+                    slider_var = ctk.DoubleVar(value=value)
+                    slider = ctk.CTkSlider(cell, from_=low, to=high, number_of_steps=300, variable=slider_var)
+                    slider.grid(row=0, column=0, sticky="ew", padx=(0, 8))
+                    slider_var.trace_add("write", lambda *args, v=variable, s=slider_var: (v.set(fmt_number(s.get(), 4)),
+                                                                                           self.tune_changed()))
+                entry = ctk.CTkEntry(cell, textvariable=variable, width=80, justify="center", fg_color=FIELD, border_color=BORDER)
+                entry.grid(row=0, column=1)
+                entry.bind("<Return>", lambda event: self.tune_apply())
+                self.tune_vars[constant["name"]] = (kind, variable)
+            ctk.CTkLabel(self.tune_body, text=constant["comment"], text_color=MUTED, anchor="w", wraplength=360,
+                         justify="left").grid(row=row, column=2, sticky="w", padx=(10, 0))
 
-    def discard(self):
-        self.settle_live()
-        self.refresh_dirty_state()
-        if self.dirty and not messagebox.askyesno("Discard changes", "Discard the GUI draft and reload from disk?"):
+    @staticmethod
+    def vec3_hex(value):
+        return "#" + "".join(format(max(0, min(255, round(part * 255))), "02X") for part in value)
+
+    def tune_pick_color(self, name, swatch, holder):
+        selected = colorchooser.askcolor(color=self.vec3_hex(holder["value"]), title=name)
+        if not selected[0]:
+            return
+        holder["value"] = tuple(round(part / 255, 3) for part in selected[0])
+        swatch.configure(bg=self.vec3_hex(holder["value"]))
+        self.tune_changed()
+
+    def tune_values(self):
+        values = {}
+        for name, (kind, holder) in self.tune_vars.items():
+            if kind == "vec3":
+                values[name] = holder["value"]
+                continue
+            raw = holder.get().strip()
+            try:
+                values[name] = int(raw) if kind == "int" else float(raw)
+            except ValueError:
+                raise ValueError(name + " must be a number.") from None
+        return values
+
+    def tune_changed(self):
+        # live tuning only for an active shader, debounced: every write makes Noctty recompile it
+        if self.live_var.get() and self.tune_shader in self.shader_chain:
+            if self.tune_job is not None:
+                self.after_cancel(self.tune_job)
+            self.tune_job = self.after(500, lambda: self.tune_apply(quiet=True))
+
+    def tune_apply(self, quiet=False):
+        self.tune_job = None
+        name = self.tune_shader
+        if not name:
+            return
+        path = self.shader_dir() / name
+        try:
+            values = self.tune_values()
+            source = read_text(path)
+            updated = update_shader_constants(source, values)
+            if updated == source:
+                if not quiet:
+                    self.status_var.set("Shader unchanged")
+                return
+            if name not in self.shader_backed_up:
+                backup_dir = self.config_path.parent / "backups" / "shaders"
+                backup_dir.mkdir(parents=True, exist_ok=True)
+                atomic_write(backup_dir / (Path(name).stem + "-" + datetime.now().strftime("%Y%m%d-%H%M%S") + ".glsl"), source)
+                self.shader_backed_up.add(name)
+            atomic_write(path, updated)
+        except (OSError, ValueError) as error:
+            messagebox.showerror("Tune shader", str(error))
+            return
+        if name in self.shader_chain:
+            threading.Thread(target=self.cli.reload, daemon=True).start()
+            self.status_var.set("Shader updated and Noctty reloaded: " + name)
+        else:
+            self.status_var.set("Shader updated: " + name + " (not active, so nothing to reload)")
+
+    def tune_restore(self):
+        name = self.tune_shader
+        source = PACK_SHADERS / name if name else None
+        if not source or not source.is_file():
+            messagebox.showinfo("Restore shader", "There is no packaged version of this shader next to the editor.")
+            return
+        if not messagebox.askyesno("Restore shader", "Replace the installed " + name + " with the pack version?"):
             return
         try:
-            self.model.reload()
-            self.populate()
-            self.status_var.set("Loaded config from disk")
+            atomic_write(self.shader_dir() / name, read_text(source))
         except OSError as error:
-            messagebox.showerror("Discard", str(error))
+            messagebox.showerror("Restore shader", str(error))
+            return
+        self.build_tune_controls(name, read_text(self.shader_dir() / name))
+        if name in self.shader_chain:
+            threading.Thread(target=self.cli.reload, daemon=True).start()
+        self.status_var.set("Restored the pack version of " + name)
+
+    def tune_save_copy(self):
+        name = self.tune_shader
+        if not name:
+            return
+        dialog = ctk.CTkInputDialog(text="Name of the new shader (no extension):", title="Save shader as copy")
+        new = re.sub(r"[^A-Za-z0-9._-]+", "-", (dialog.get_input() or "").strip()).strip("-.")
+        if not new:
+            return
+        target = self.shader_dir() / (new + ".glsl")
+        if target.exists():
+            messagebox.showerror("Save shader as copy", target.name + " already exists.")
+            return
+        try:
+            text = update_shader_constants(read_text(self.shader_dir() / name), self.tune_values())
+            atomic_write(target, text)
+        except (OSError, ValueError) as error:
+            messagebox.showerror("Save shader as copy", str(error))
+            return
+        self.tune_shader = None
+        self.refresh_shader_list()
+        if target.name in self.shader_names:
+            self.shader_list.selection_clear(0, "end")
+            self.shader_list.selection_set(self.shader_names.index(target.name))
+            self.shader_picked()
+        if messagebox.askyesno("Save shader as copy", "Saved " + target.name + ". Use it instead of " + name + "?"):
+            self.set_chain([target.name if entry == name else entry for entry in self.shader_chain] or [target.name],
+                           "Shader: " + target.name)
+
+    # ------------------------------------------------------------ all settings
+    def refresh_all_keys(self):
+        search = self.all_search_var.get().strip().lower()
+        present = parse_config(self.model.config.text)
+        keys = list(self.schema) + sorted(key for key in present if key not in self.schema)
+        if self.all_only_set_var.get():
+            keys = [key for key in keys if key in present]
+        if search:
+            keys = [key for key in keys if search in key or search in self.doc(key).lower()]
+        self.all_keys = keys
+        self.all_list.delete(0, "end")
+        for key in keys:
+            self.all_list.insert("end", ("\u25cf " if key in present else "  ") + key)
+        if self.all_selected not in keys and keys and not self.all_selected:
+            self.all_selected = keys[0]
+            self.all_list.selection_set(0)
+            self.all_picked()
+        elif self.all_selected in keys:
+            index = keys.index(self.all_selected)
+            self.all_list.selection_set(index)
+            self.all_list.see(index)
+
+    def all_picked(self, keep_draft=False):
+        selection = self.all_list.curselection()
+        if selection and selection[0] < len(self.all_keys):
+            key = self.all_keys[selection[0]]
+        else:
+            key = self.all_selected
+        if not key:
+            return
+        disk = parse_config(self.model.config.text).get(key, [])
+        current = self.all_value.get("1.0", "end").strip("\n")
+        if keep_draft and key == self.all_selected and current != "\n".join(self.all_disk):
+            return  # the user is typing a new value; do not clobber it
+        self.all_selected = key
+        self.all_disk = disk
+        self.all_title_var.set(key)
+        self.all_doc.configure(state="normal")
+        self.all_doc.delete("1.0", "end")
+        self.all_doc.insert("1.0", self.doc(key) or "No documentation (not a key Noctty lists).")
+        self.all_doc.configure(state="disabled")
+        default = self.schema.get(key, {}).get("default", [])
+        choices = doc_choices(self.doc(key))
+        self.all_default_var.set("Default: " + (" | ".join(default[:6]) + (" ..." if len(default) > 6 else "") if default else "(empty)")
+                                 + (("\nValues: " + ", ".join(choices)) if choices else "")
+                                 + ("\nThis key can be set several times, one value per line." if key in REPEATABLE_KEYS or len(default) > 1 else ""))
+        self.all_value.delete("1.0", "end")
+        self.all_value.insert("1.0", "\n".join(disk))
+
+    def all_save(self, reset=False):
+        key = self.all_selected
+        if not key:
+            return
+        lines = [] if reset else [line.strip() for line in self.all_value.get("1.0", "end").splitlines() if line.strip()]
+        repeatable = key in REPEATABLE_KEYS or len(self.schema.get(key, {}).get("default", [])) > 1
+        if len(lines) > 1 and not repeatable:
+            messagebox.showerror("All settings", key + " takes one value; Noctty would only use the last line.")
+            return
+        if key in self.fields and self.fields[key].dirty():
+            if not messagebox.askyesno("All settings", "You have an unsaved edit of " + key + " on another page. Replace it?"):
+                return
+        self.settle_live()
+        overwrite = False
+        while True:
+            try:
+                result = self.model.apply({key: lines or None}, base={key: self.all_disk}, overwrite_external=overwrite)
+                break
+            except ConflictError:
+                if not messagebox.askyesno("All settings", key + " changed on disk after you opened it. Overwrite it?"):
+                    self.sync_fields(force_keys=[key])
+                    self.all_picked()
+                    return
+                overwrite = True
+            except (ConfigError, OSError, ValueError) as error:
+                messagebox.showerror("All settings", str(error))
+                return
+        self.sync_fields(force_keys=[key])
+        self.refresh_all_keys()
+        self.all_picked()
+        if not result["written"]:
+            self.status_var.set(key + " is already set like that")
+        else:
+            reloaded = result["reload"] is not None and result["reload"].returncode == 0
+            self.status_var.set(("Reset " if reset else "Saved ") + key + ("" if reloaded else "; Noctty did not reload"))
 
     # ------------------------------------------------------------ profiles
     def load_profiles(self, select=None):
@@ -1118,7 +1770,7 @@ class NocttyEditorApp(ctk.CTk):
 
     def selected_item(self):
         index = self.selected_index()
-        return self.profile_items[index] if index is not None else None
+        return self.profile_items[index] if index is not None and index < len(self.profile_items) else None
 
     def selected_ref(self):
         item = self.selected_item()
@@ -1185,14 +1837,14 @@ class NocttyEditorApp(ctk.CTk):
                 raise ValueError("Profile '" + (profile["name"] or profile["id"]) + "' needs a command.")
         refs = [item["ref"] for item in self.profile_items]
         shown = set(refs)
-        hidden = [ref for ref in self.profile_loaded["hidden"] if ref not in shown or ref in self.profile_hidden]
+        hidden = [ref for ref in self.profile_loaded.get("hidden", []) if ref not in shown or ref in self.profile_hidden]
         hidden += [ref for ref in refs if ref in self.profile_hidden and ref not in hidden]
         default = self.profile_default
         if default.startswith("user:") and default not in shown:
             default = ""
         return {
             "profiles": copy.deepcopy(profiles),
-            "order": self.profile_loaded["order"] if refs == self.profile_initial_refs else refs,
+            "order": self.profile_loaded.get("order", []) if refs == self.profile_initial_refs else refs,
             "hidden": hidden,
             "default": default,
         }
@@ -1246,7 +1898,7 @@ class NocttyEditorApp(ctk.CTk):
             return
         del self.profile_items[index]
         self.profile_hidden.discard(item["ref"])
-        self.profile_loaded["hidden"] = [ref for ref in self.profile_loaded["hidden"] if ref != item["ref"]]
+        self.profile_loaded["hidden"] = [ref for ref in self.profile_loaded.get("hidden", []) if ref != item["ref"]]
         if self.profile_default == item["ref"]:
             self.profile_default = ""
         neighbour = self.profile_items[min(index, len(self.profile_items) - 1)]["ref"] if self.profile_items else None
@@ -1274,7 +1926,7 @@ class NocttyEditorApp(ctk.CTk):
             self.backup_list.selection_set(0)
             self.show_backup_details()
         else:
-            self.set_backup_text("No backups yet. Apply or save a change to create one.")
+            self.set_backup_text("No backups yet. Save a change to create one.")
 
     def selected_backup(self):
         selection = self.backup_list.curselection()
@@ -1306,15 +1958,13 @@ class NocttyEditorApp(ctk.CTk):
         if not entry:
             messagebox.showinfo("Restore", "Select a backup first.")
             return
-        if not messagebox.askyesno("Restore backup", "Restore this backup? The current config will be backed up first."):
+        if not messagebox.askyesno("Restore backup", "Replace the whole config with this backup?\n"
+                                                     "The current config is backed up first, so this can be undone."):
             return
         try:
-            resolution = self.resolve_external_change()
-            if resolution in ("cancel", "disk"):
-                return
             self.status_var.set("Validating and restoring backup...")
-            self.model.restore(entry["path"], overwrite_external=resolution == "keep")
-            self.populate()
+            self.model.restore(entry["path"])
+            self.sync_fields(force=True)
             self.refresh_backups()
             self.status_var.set("Backup restored")
         except (ConfigError, OSError) as error:
@@ -1322,6 +1972,11 @@ class NocttyEditorApp(ctk.CTk):
             messagebox.showerror("Restore backup", str(error))
 
     # ------------------------------------------------------------ misc
+    def browse_background_image(self, variable):
+        chosen = filedialog.askopenfilename(title="Background image", filetypes=[("PNG or JPEG", "*.png *.jpg *.jpeg")])
+        if chosen:
+            variable.set(str(Path(chosen)))
+
     def open_config(self):
         try:
             os.startfile(self.config_path)
@@ -1335,14 +1990,14 @@ class NocttyEditorApp(ctk.CTk):
 
     def on_close(self):
         self.settle_live()
-        self.refresh_dirty_state()
-        if self.dirty and not messagebox.askyesno("Unsaved changes", "Close without saving?"):
+        keys = self.refresh_dirty_state()
+        if keys and not messagebox.askyesno("Unsaved changes", "Close without saving " + ", ".join(keys) + "?"):
             return
         self.destroy()
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Edit Noctty settings with live reload, profiles and backups.")
+    parser = argparse.ArgumentParser(description="Edit Noctty settings with live preview, shaders, profiles and backups.")
     parser.add_argument("--config", default=str(default_config_path()), help="Path to config.ghostty")
     parser.add_argument("--noctty", help="Path to noctty.com")
     parser.add_argument("--backup-keep", type=int, default=20, help="Number of GUI backups to keep")

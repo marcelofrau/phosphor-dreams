@@ -12,7 +12,7 @@
 
 </div>
 
-17 GLSL shaders, 52 color themes, a ready-to-use `config.ghostty`, a one-command installer and a GUI config editor for [Noctty](https://github.com/amanthanvi/noctty) on Windows. The shaders use the Ghostty/Shadertoy custom-shader interface (`mainImage`, `iTime`, `iChannel0`, `iCurrentCursor`, ...).
+23 GLSL shaders, 52 color themes, a ready-to-use `config.ghostty`, a one-command installer and a GUI config editor for [Noctty](https://github.com/amanthanvi/noctty) on Windows. The shaders use the Ghostty/Shadertoy custom-shader interface (`mainImage`, `iTime`, `iChannel0`, `iCurrentCursor`, ...).
 
 <table>
 <tr>
@@ -29,13 +29,13 @@
 
 ## Features
 
-- **17 shaders**: cursor trails, CRT scanlines and phosphor mask, aurora light, bokeh, neon bloom, and screensaver scenes (flying toasters, synthwave, matrix rain, starfield, soundwaves).
+- **23 shaders**: cursor trails, CRT scanlines and phosphor mask, aurora light, bokeh, neon bloom, and ambient scenes (flying toasters, synthwave, matrix rain, starfield, soundwaves, snowfall, fireflies, caustics, circuit board, lava lamp).
 - **Text stays sharp**: background scenes are drawn only on the plain background, never over text or colored cells.
 - **52 themes** imported from Windows Terminal color schemes, ready to use by name.
 - **Tunable**: every shader has its constants at the top of the file (opacity, speed, colors, trail length).
 - **Glassy window**: 85% background opacity, hidden decorations, quick terminal, session restore.
 - **Safe installer**: validates the package, makes a timestamped backup, rewrites machine paths, validates the result with Noctty.
-- **GUI config editor** (CustomTkinter) with live preview, theme and palette editing, profiles and backups.
+- **GUI config editor** (CustomTkinter) with live preview, a shader gallery with chaining and constant tuning, theme and palette editing, every Noctty setting with its docs, profiles and backups. It works side by side with Noctty's own Settings window.
 - **Tested**: unit tests for the editor logic and a script that compile-checks every shader with glslang.
 
 ![Gallery of all shaders](docs/gallery.jpg)
@@ -64,6 +64,11 @@
 | <img src="docs/screenshots/trail-starfield.jpg" width="240"> | `trail-starfield` | Four-layer 3D starfield with diffraction glints and a nebula veil. | yes | medium-high |
 | <img src="docs/screenshots/trail-starfield-crt.jpg" width="240"> | `trail-starfield-crt` | Darker starfield and nebula with cursor trail, CRT scanlines, phosphor mask, fringe and vignette. | yes | medium-high |
 | <img src="docs/screenshots/trail-soundwaves.jpg" width="240"> | `trail-soundwaves` | Multi-harmonic oscilloscope ribbons and a subtle spectrum meter along the bottom. | yes | medium |
+| <img src="docs/screenshots/trail-snowfall.jpg" width="240"> | `trail-snowfall` | Quiet winter night: three layers of soft snowflakes swaying in slow wind gusts, a few big out-of-focus flakes and a faint cold mist at the bottom. | yes | medium |
+| <img src="docs/screenshots/trail-fireflies.jpg" width="240"> | `trail-fireflies` | Summer dusk: warm fireflies drift on wandering paths, each blinking on its own, in three depth layers over a teal-to-violet haze. | yes | medium |
+| <img src="docs/screenshots/trail-caustics.jpg" width="240"> | `trail-caustics` | Looking up from the bottom of a pool: drifting caustic light networks, faint slanted light shafts and a few wobbling bubbles. | yes | medium |
+| <img src="docs/screenshots/trail-circuit.jpg" width="240"> | `trail-circuit` | Dim circuit board of emerald traces and solder pads, with cyan and amber data pulses running along them. | yes | low-medium |
+| <img src="docs/screenshots/trail-lava-lamp.jpg" width="240"> | `trail-lava-lamp` | Slow retro lava lamp: soft magenta-to-orange blobs rise, stretch, merge and sink over a glow warmed from below. | yes | low-medium |
 
 The cursor shaders need the real terminal cursor to be visible. Some programs hide it and draw their own; `config.ghostty` sets `CLAUDE_CODE_ACCESSIBILITY=1` so Claude Code keeps the real one. Remove that line if you do not use it.
 
@@ -83,7 +88,7 @@ Switch with `theme = wt-dracula` in `config.ghostty`, or from the editor. List t
 - [Noctty](https://github.com/amanthanvi/noctty) 1.3.138 or newer, with the OpenGL renderer (custom shaders need OpenGL 4.3; D3D11/WARP does not render them).
 - A Nerd Font. The config uses `FantasqueSansM Nerd Font`; change `font-family` if you prefer another.
 - PowerShell 7 to run the installer.
-- Python 3 for the config editor (developed on 3.14), plus `pip install -r requirements.txt` (CustomTkinter).
+- Python 3 for the config editor (developed on 3.14), plus `pip install -r requirements.txt` (CustomTkinter, and Pillow for the shader thumbnails).
 - Optional: Git Bash, WSL, Nushell, Elvish. Missing shells are dropped from the profile menu.
 
 ## Installation
@@ -129,16 +134,34 @@ What the installer does:
 
 ```powershell
 python -m pip install --user -r requirements.txt
-python config-editor.py          # add --page profiles to open a page directly
+python config-editor.py          # add --page shaders (or appearance, theme, effects, profiles, all, backups)
 ```
 
-Or double-click `config-editor.cmd`. `Ctrl+S` applies and reloads. It patches only the keys it manages and keeps your comments and keybindings, validates every change with `noctty +validate-config` before writing, and keeps the 20 newest backups.
+Or double-click `config-editor.cmd`. `Ctrl+S` applies and reloads; with **Live preview** on, most changes reach the running Noctty as you make them.
 
 | Appearance | Theme & Palette |
 | --- | --- |
 | ![Appearance page](docs/editor-appearance.png) | ![Theme page](docs/editor-theme.png) |
+| **Shaders** | **All settings** |
+| ![Shaders page](docs/editor-shaders.png) | ![All settings page](docs/editor-all.png) |
 
-Other pages: **Cursor & Effects** (cursor style, shader picker, background image, quick terminal), **Profiles** and **Backups** with diff and restore.
+Pages:
+
+- **Appearance**: searchable font list (Nerd Fonts filter, fallback fonts kept), size, text rendering, window size and padding, transparency.
+- **Theme & Palette**: searchable list of every bundled and user theme, an optional second theme for light mode (`theme = light:A,dark:B`), palette editing and *save as a new theme*.
+- **Shaders**: gallery with a preview image and description, the active chain (Noctty runs every `custom-shader` line in order) and a tuner for the constants at the top of the selected shader (sliders, color pickers, *save as copy*, *restore pack version*). Animation is switched on for you when a shader needs it.
+- **Cursor & Window**: cursor, background image, copy/paste and close behavior, quick terminal, resize overlay, rendering.
+- **Profiles**: name, command, start folder, environment, order, hidden and default.
+- **All settings**: every key from `noctty +show-config --default --docs` with its documentation, default and allowed values; edit or reset any of them, including `keybind` lines.
+- **Backups**: recovery points with a diff against the current config, and restore.
+
+How it writes the config:
+
+- Only the settings you changed are written, in place; comments, keybindings and every other line stay as they are. Nothing is written (and no backup is made) when nothing changed.
+- Each write is merged into the file as it is on disk at that moment, so changes saved by Noctty's own Settings window (`Ctrl+,`) or a text editor are kept. The editor watches the file and shows those changes within a second, without touching your unsaved edits.
+- If the same setting changed in both places, Apply asks which value to keep.
+- Every candidate is checked with `noctty +validate-config` before it replaces the file, and the 20 newest backups are kept.
+- Shader tuning edits the installed file in `%LOCALAPPDATA%\noctty\shaders` and keeps the original in `backups\shaders`. The installer refreshes packaged shaders, so use *Save as copy* for variants you want to keep.
 
 ### Switching shaders and themes
 
@@ -150,7 +173,7 @@ custom-shader-animation = true
 theme = wt-dracula
 ```
 
-Set `custom-shader-animation = false` for the non-animated shaders (`neon-glow`, `crt-lite`, `crt-bokeh-static`). The scenes already include the cursor trail, so use one scene on its own.
+Set `custom-shader-animation = false` for the non-animated shaders (`neon-glow`, `crt-lite`, `crt-bokeh-static`). The scenes already include the cursor trail, so use one scene on its own. Several `custom-shader` lines run in order, so a static post effect such as `crt-lite` can follow a scene.
 
 ### Tuning
 
@@ -202,7 +225,7 @@ Everything in `docs/` is generated:
 ```powershell
 python -m pip install pillow
 python tools/make_docs.py all            # shots, heroes, gallery, swatches
-python tools/capture_editor.py           # editor screenshots (needs a Windows desktop, ~30 s per page)
+python tools/capture_editor.py appearance theme shaders all   # editor screenshots (needs a Windows desktop, ~30 s per page)
 ```
 
 `tools/make_docs.py` serves the repo on a local HTTP port and drives Edge headless with SwiftShader against `tools/shader-preview/index.html`. It needs Edge (set `EDGE` for a custom path), `ffmpeg` and ImageMagick (`magick`). To try a shader live in any WebGL2 browser:

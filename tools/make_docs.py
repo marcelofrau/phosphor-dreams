@@ -53,6 +53,7 @@ def edge_shot(url, out, w=W, h=H, tries=3):
 
 
 def _edge_shot(url, out, w, h):
+    out = Path(out).resolve()  # Edge resolves a relative --screenshot path against its own folder
     prof = tempfile.mkdtemp(prefix="pd-edge-")
     try:
         subprocess.run(
@@ -101,7 +102,7 @@ def heroes(base):
                         "-compression_level", "6", str(out)], check=True)
         gif = DOCS / f"{name}.gif"
         subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-framerate", str(fps), "-i", str(tmp / "f%03d.png"),
-                        "-vf", f"scale=640:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=96[p];[b][p]paletteuse=dither=bayer:bayer_scale=4",
+                        "-vf", "scale=640:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=96[p];[b][p]paletteuse=dither=bayer:bayer_scale=4",
                         "-loop", "0", str(gif)], check=True)
         shutil.rmtree(tmp, ignore_errors=True)
         print("hero", name, out.stat().st_size // 1024, "KB webp", gif.stat().st_size // 1024, "KB gif")

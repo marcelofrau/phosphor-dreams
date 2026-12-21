@@ -8,49 +8,16 @@ from datetime import datetime
 from pathlib import Path
 
 
-MANAGED_KEYS = (
-    "font-family",
-    "font-size",
-    "theme",
-    "window-width",
-    "window-height",
-    "window-padding-x",
-    "window-padding-y",
-    "window-decoration",
-    "window-theme",
-    "background-opacity",
-    "background-opacity-cells",
-    "unfocused-split-opacity",
-    "cursor-style",
-    "cursor-style-blink",
-    "cursor-opacity",
-    "quick-terminal-position",
-    "quick-terminal-size",
-    "quick-terminal-animation-duration",
-    "resize-overlay",
-    "resize-overlay-duration",
-    "custom-shader",
-    "custom-shader-animation",
-    "cursor-opacity",
-    "cursor-click-to-move",
-    "background-image",
-    "background-image-opacity",
-    "background-image-fit",
-    "background-image-position",
-    "background-image-repeat",
-    "minimum-contrast",
-    "font-thicken",
-    "font-thicken-strength",
-    "faint-opacity",
-    "alpha-blending",
-    "window-vsync",
-    "window-padding-balance",
-    "window-padding-color",
-    "palette-generate",
-    "palette-harmonious",
-)
+# Keys Ghostty/Noctty accept several times; every line counts, so they are edited as a list.
+REPEATABLE_KEYS = {
+    "font-family", "font-family-bold", "font-family-italic", "font-family-bold-italic",
+    "font-feature", "font-variation", "font-variation-bold", "font-variation-italic",
+    "font-variation-bold-italic", "font-codepoint-map", "custom-shader", "keybind", "palette", "env",
+    "config-file", "link", "command-palette-entry", "clipboard-codepoint-map",
+    "profile-order", "profile-hidden",
+}
 
-# Noctty defaults of the optional keys: writing a key that is absent from the config at its default is noise
+# Fallback defaults when `noctty +show-config --default` is unavailable: writing an absent key at its default is noise
 OPTIONAL_DEFAULTS = {
     "cursor-click-to-move": "true",
     "background-image-opacity": "1",
@@ -427,6 +394,150 @@ def list_shaders(config_path):
     return sorted(path for path in shaders.glob("*.glsl")) if shaders.is_dir() else []
 
 
+_SHADER_CONST = re.compile(
+    r"^(?P<head>const\s+(?P<type>float|int|vec3)\s+(?P<name>[A-Z][A-Z0-9_]*)\s*=\s*)"
+    r"(?P<value>vec3\s*\([^;]*\)|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)"
+    r"(?P<tail>\s*;[ \t]*(?://[ \t]?(?P<comment>[^\r\n]*))?)$",
+    re.MULTILINE,
+)
+
+
+def shader_info(text):
+    """Description (leading // comment block) and whether the shader animates by itself."""
+    lines = []
+    for line in text.splitlines():
+        if not line.startswith("//"):
+            break
+        lines.append(line[2:].strip())
+    description = " ".join(line for line in lines if line)
+    animated = "custom-shader-animation = true" in description or re.search(r"\biTime\b", text) is not None
+    return {"description": description, "animated": animated}
+
+
+def shader_constants(text):
+    """Top-level `const float|int|vec3 NAME = literal; // comment` lines, in file order (not the ones inside functions)."""
+    constants = []
+    for match in _SHADER_CONST.finditer(text):
+        value = match.group("value")
+        if match.group("type") == "vec3":
+            parts = re.findall(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?", value[value.index("("):])
+            if len(parts) == 1:
+                parts *= 3
+            if len(parts) != 3:
+                continue
+            value = tuple(float(part) for part in parts)
+        elif match.group("type") == "int":
+            if not re.fullmatch(r"[-+]?\d+", value):
+                continue
+            value = int(value)
+        else:
+            value = float(value)
+        constants.append({"name": match.group("name"), "type": match.group("type"), "value": value,
+                          "comment": (match.group("comment") or "").strip()})
+    return constants
+
+
+def glsl_float(value):
+    text = format(float(value), ".4f").rstrip("0")
+    return text + "0" if text.endswith(".") else text
+
+
+def update_shader_constants(text, values):
+    """Rewrite the literal of each named constant; everything else (comments, spacing, code) stays."""
+    def replace(match):
+        name = match.group("name")
+        if name not in values:
+            return match.group(0)
+        kind, value = match.group("type"), values[name]
+        if kind == "vec3":
+            literal = "vec3(" + ", ".join(glsl_float(part) for part in value) + ")"
+        elif kind == "int":
+            literal = str(int(value))
+        else:
+            literal = glsl_float(value)
+        return match.group("head") + literal + match.group("tail")
+
+    return _SHADER_CONST.sub(replace, text)
+
+
+_KEY_LINE = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9-]*)\s*=\s*(.*?)\s*$")
+
+
+def unquote(value):
+    value = value.strip()
+    return value[1:-1] if len(value) >= 2 and value[0] == value[-1] == '"' else value
+
+
+def parse_config(text):
+    """{key: [values]} in file order. An empty value resets the key, as Noctty does."""
+    values = {}
+    for line in text.splitlines():
+        match = _KEY_LINE.match(line)
+        if not match:
+            continue
+        key, value = match.group(1), unquote(match.group(2))
+        if value == "":
+            values[key] = []
+        elif key in REPEATABLE_KEYS or key.startswith("profile-"):
+            values.setdefault(key, []).append(value)
+        else:
+            values[key] = [value]
+    return values
+
+
+def as_values(value):
+    """Normalise an update value: None or [] removes the key, a scalar is one line, a list is several."""
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple)):
+        return [str(item) for item in value]
+    return [str(value)]
+
+
+def _normal(value):
+    value = unquote(str(value))
+    try:
+        return repr(float(value)) if value.strip().lower() not in ("nan", "inf", "-inf", "infinity") else value
+    except ValueError:
+        return value.lower() if value.lower() in ("true", "false") else value
+
+
+def same_values(a, b):
+    """Equal as Noctty reads them: `1`, `1.0` and `"1"` are the same value."""
+    a, b = as_values(a), as_values(b)
+    return len(a) == len(b) and all(_normal(x) == _normal(y) for x, y in zip(a, b))
+
+
+def set_values(text, key, values):
+    """Put `values` where `key` first appears, drop its other lines, or append when absent. [] removes it."""
+    newline = detect_newline(text)
+    lines = text.splitlines(keepends=True)
+    _set_repeated(lines, key, as_values(values), newline)
+    return "".join(lines)
+
+
+def parse_schema(text):
+    """`noctty +show-config --default --docs` -> {key: {"default": [values], "doc": text}} in docs order."""
+    schema = {}
+    doc = []
+    in_values = False
+    for line in text.splitlines():
+        if line.startswith("#"):
+            if in_values:
+                doc, in_values = [], False
+            doc.append(line[2:] if line.startswith("# ") else line[1:])
+            continue
+        match = _KEY_LINE.match(line)
+        if match:
+            entry = schema.setdefault(match.group(1), {"default": [], "doc": "\n".join(doc).strip()})
+            if match.group(2):
+                entry["default"].append(unquote(match.group(2)))
+            in_values = True
+        elif not line.strip():
+            doc, in_values = [], False
+    return schema
+
+
 class NocttyConfig:
     def __init__(self, path):
         self.path = Path(path)
@@ -437,18 +548,21 @@ class NocttyConfig:
 
     def load(self):
         if self.path.exists():
-            self.text = read_text(self.path)
-            self.loaded_hash = file_hash(self.path)
+            data = self.path.read_bytes()
+            self.text = data.decode("utf-8-sig")
+            self.loaded_hash = hashlib.sha256(data).hexdigest()
         else:
             self.text = ""
             self.loaded_hash = ""
         self.newline = detect_newline(self.text)
         return self.text
 
+    def values(self, key):
+        return parse_config(self.text).get(key, [])
+
     def get(self, key, default=""):
-        pattern = re.compile(r"^\s*" + re.escape(key) + r"\s*=\s*(.*?)\s*$", re.MULTILINE)
-        matches = pattern.findall(self.text)
-        return matches[-1] if matches else default
+        values = self.values(key)
+        return values[-1] if values else default
 
     def profiles(self):
         return parse_profiles(self.text)
@@ -456,44 +570,38 @@ class NocttyConfig:
     def profile_lists(self):
         return parse_profile_lists(self.text)
 
-    def updated(self, updates, profile_state=None):
-        text = self.text
-        newline = self.newline
-        for key, value in updates.items():
-            if value is None:
-                pattern = re.compile(
-                    r"^\s*" + re.escape(key) + r"\s*=[^\r\n]*(?:\r\n|\n|\r|$)",
-                    re.MULTILINE,
-                )
-                text = pattern.sub("", text)
-                continue
+    def updated(self, updates, profile_state=None, defaults=None):
+        return merge_updates(self.text, updates, profile_state, defaults)[0]
 
-            value = str(value)
-            if OPTIONAL_DEFAULTS.get(key) == value and self.get(key, None) is None:
-                continue
-            pattern = re.compile(
-                r"^(\s*" + re.escape(key) + r"\s*=\s*)([^\r\n]*)(\r\n|\n|\r|$)",
-                re.MULTILINE,
-            )
 
-            def replace(match):
-                ending = match.group(3) or newline
-                return match.group(1) + value + ending
+def merge_updates(text, updates, profile_state=None, defaults=None):
+    """Apply `updates` onto `text`, touching only keys whose value really changes. Returns (text, changed keys)."""
+    defaults = defaults or {}
+    current = parse_config(text)
+    changed = []
+    for key, value in updates.items():
+        values = as_values(value)
+        present = current.get(key)
+        if present is None:
+            if not values:
+                continue  # nothing to remove
+            default = defaults.get(key, as_values(OPTIONAL_DEFAULTS[key]) if key in OPTIONAL_DEFAULTS else None)
+            if default is not None and same_values(values, default):
+                continue  # absent and at its default: writing it is noise
+        elif same_values(present, values):
+            continue
+        text = set_values(text, key, values)
+        changed.append(key)
+    if profile_state:
+        profiled = apply_profiles(text, **profile_state)
+        if profiled != text:
+            text = profiled
+            changed.append("profiles")
+    return text, changed
 
-            text, count = pattern.subn(replace, text)
-            if count == 0:
-                if text and not text.endswith(("\n", "\r")):
-                    text += newline
-                text += key + " = " + value + newline
-        if profile_state:
-            text = apply_profiles(text, **profile_state)
-        return text
 
-    def changed_keys(self, updates, profile_state=None):
-        keys = [key for key in MANAGED_KEYS if key in updates and self.get(key, OPTIONAL_DEFAULTS.get(key, "")) != ("" if updates[key] is None else str(updates[key]))]
-        if profile_state and apply_profiles(self.text, **profile_state) != self.text:
-            keys.append("profiles")
-        return keys
+def _profile_summary(text):
+    return json.dumps({"profiles": parse_profiles(text), **parse_profile_lists(text)}, sort_keys=True)
 
 
 class NocttyCLI:
@@ -539,6 +647,12 @@ class NocttyCLI:
             if name and name not in themes:
                 themes.append(name)
         return themes
+
+    def schema(self):
+        result = self.run(["+show-config", "--default", "--docs"])
+        if result.returncode != 0:
+            raise ConfigError(self.output(result).strip())
+        return parse_schema(strip_ansi(result.stdout))
 
     def validate(self, config_path):
         return self.run(["+validate-config", "--config-file=" + str(config_path)])
@@ -602,17 +716,43 @@ class BackupManager:
 
 
 class EditorModel:
+    """Edits the config file in place, merging with changes made meanwhile by Noctty Settings or a text editor.
+
+    The GUI passes the values it started from (`base`). A key the GUI changed that also changed on disk is a
+    conflict; every other disk change is kept, because the new text is always built from the file as it is now.
+    """
+
     def __init__(self, config_path, cli, keep=20):
         self.config = NocttyConfig(config_path)
         self.cli = cli
         self.backups = BackupManager(config_path, keep=keep)
+        self.defaults = {}
 
     def reload(self):
         self.config.load()
 
+    def disk_hash(self):
+        return file_hash(self.config.path) if self.config.path.exists() else ""
+
     def external_changed(self):
-        current_hash = file_hash(self.config.path) if self.config.path.exists() else ""
-        return current_hash != self.config.loaded_hash
+        return self.disk_hash() != self.config.loaded_hash
+
+    def conflicts(self, updates, base=None, profile_state=None, base_text=None):
+        """Keys changed both here (relative to `base`) and on disk since the editor read them."""
+        disk_text = read_text(self.config.path) if self.config.path.exists() else ""
+        loaded = parse_config(self.config.text if base_text is None else base_text)
+        disk = parse_config(disk_text)
+        base = base if base is not None else {}
+        keys = []
+        for key, value in updates.items():
+            start = base[key] if key in base else loaded.get(key, [])
+            now = disk.get(key, [])
+            if not same_values(now, start) and not same_values(now, value):
+                keys.append(key)
+        if profile_state and _profile_summary(disk_text) != _profile_summary(self.config.text if base_text is None else base_text):
+            if apply_profiles(disk_text, **profile_state) != disk_text:
+                keys.append("profiles")
+        return keys
 
     def validate_text(self, text):
         self.config.path.parent.mkdir(parents=True, exist_ok=True)
@@ -633,26 +773,51 @@ class EditorModel:
         finally:
             temporary.unlink(missing_ok=True)
 
-    def write_candidate(self, text, changed_keys, overwrite_external=False, backup=True):
-        if self.external_changed() and not overwrite_external:
-            raise ConflictError("The config changed outside this editor. Reload from disk or keep the GUI draft.")
+    def write_candidate(self, text, changed_keys, expected_hash, backup=True):
         self.validate_text(text)
+        if self.disk_hash() != expected_hash:  # someone wrote while noctty validated: merge again
+            raise _Retry()
         current_text = read_text(self.config.path) if self.config.path.exists() else ""
         backup = self.backups.create(current_text, changed_keys) if current_text and backup else None
         atomic_write(self.config.path, text)
         self.config.load()
         return backup
 
-    def apply(self, updates, overwrite_external=False, reload=True, profile_state=None, backup=True):
-        candidate = self.config.updated(updates, profile_state)
-        changed_keys = self.config.changed_keys(updates, profile_state)
-        backup = self.write_candidate(candidate, changed_keys, overwrite_external, backup)
-        reload_result = self.cli.reload() if reload else None
-        return {"backup": backup, "reload": reload_result, "changed_keys": changed_keys}
+    def apply(self, updates, overwrite_external=False, reload=True, profile_state=None, backup=True, base=None, base_text=None):
+        """Merge `updates` ({key: value, list or None}) into the file on disk; write only what changes."""
+        for _attempt in range(3):
+            if not overwrite_external:
+                conflicts = self.conflicts(updates, base, profile_state, base_text)
+                if conflicts:
+                    error = ConflictError("Changed on disk and in this editor: " + ", ".join(conflicts))
+                    error.keys = conflicts
+                    raise error
+            expected_hash = self.disk_hash()
+            disk_text = read_text(self.config.path) if self.config.path.exists() else ""
+            candidate, changed_keys = merge_updates(disk_text, updates, profile_state, self.defaults)
+            if candidate == disk_text:
+                self.config.load()
+                return {"backup": None, "reload": None, "changed_keys": [], "written": False}
+            try:
+                written_backup = self.write_candidate(candidate, changed_keys, expected_hash, backup)
+            except _Retry:
+                continue
+            reload_result = self.cli.reload() if reload else None
+            return {"backup": written_backup, "reload": reload_result, "changed_keys": changed_keys, "written": True}
+        raise ConflictError("The config file keeps changing; try again.")
 
-    def restore(self, backup_path, overwrite_external=False):
+    def restore(self, backup_path):
         candidate = self.backups.read(backup_path)
-        changed_keys = [key for key in MANAGED_KEYS if NocttyConfig(backup_path).get(key) != self.config.get(key)]
-        backup = self.write_candidate(candidate, changed_keys, overwrite_external)
+        old, new = parse_config(self.config.text), parse_config(candidate)
+        changed_keys = sorted(key for key in set(old) | set(new) if not same_values(old.get(key, []), new.get(key, [])))
+        self.validate_text(candidate)
+        current_text = read_text(self.config.path) if self.config.path.exists() else ""
+        backup = self.backups.create(current_text, changed_keys) if current_text else None
+        atomic_write(self.config.path, candidate)
+        self.config.load()
         reload_result = self.cli.reload()
         return {"backup": backup, "reload": reload_result, "changed_keys": changed_keys}
+
+
+class _Retry(Exception):
+    pass
