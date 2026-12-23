@@ -1,5 +1,5 @@
 // Trail + Matrix Rain (animated): soft, anti-aliased falling glyph streams with glowing heads, per-column
-// depth blur and a faint bloom, drawn behind the terminal text (only on the plain background),
+// depth blur (SOFTNESS blurs every glyph further, out-of-focus) and a faint bloom, drawn behind the terminal text (only on the plain background),
 // plus the cursor-trail effect. Needs custom-shader-animation = true.
 
 // ---- digital rain
@@ -9,6 +9,7 @@ const float COLUMN_DENSITY = 0.72;          // fraction of columns active (0..1)
 const vec2 CELL = vec2(16.0, 24.0);         // pixels per glyph cell
 const float BLUR_NEAR = 0.34;               // glyph softness of near columns (in glyph-pixel units)
 const float BLUR_FAR = 0.62;                // glyph softness of far columns: out-of-focus look
+const float SOFTNESS = 1.0;                 // 0 = crisp, higher = softer, more out of focus
 const float BLOOM = 0.30;                   // soft glow behind lit glyphs (0 = off)
 const vec3 HEAD_COLOR = vec3(0.82, 1.00, 0.90);
 const vec3 TAIL_COLOR = vec3(0.08, 0.88, 0.46);
@@ -90,7 +91,7 @@ vec3 matrixRain(vec2 fragCoord) {
     float trailLen = 9.0 + 12.0 * hash11(colId * 61.9);
     float near = hash11(colId * 12.7);                      // 0 = far/out of focus, 1 = near/sharp
     float depth = 0.45 + 0.55 * near;
-    float sigma = mix(BLUR_FAR, BLUR_NEAR, near);
+    float sigma = mix(BLUR_FAR, BLUR_NEAR, near) * (1.0 + 0.7 * SOFTNESS);
 
     // y in OpenGL increases upward, so falling downward means head y decreases with time
     float rowFromTop = (iResolution.y / CELL.y) - floor(grid.y);
@@ -118,10 +119,10 @@ vec3 matrixRain(vec2 fragCoord) {
     // phosphor bloom: a small glow behind every lit cell, a bigger one around the head
     vec2 cd = (cellLocal - 0.5) * vec2(1.0, 1.3);
     float cd2 = dot(cd, cd);
-    float bloom = BLOOM * fade * lead * exp(-cd2 * 12.0) * (0.35 + 0.65 * hash21(cellId + 7.7));
-    float headHalo = isHead * exp(-cd2 * 4.0) * 0.5;
+    float bloom = BLOOM * (1.0 + 0.8 * SOFTNESS) * fade * lead * exp(-cd2 * 12.0 / (1.0 + SOFTNESS)) * (0.35 + 0.65 * hash21(cellId + 7.7));
+    float headHalo = isHead * exp(-cd2 * 4.0 / (1.0 + 0.5 * SOFTNESS)) * 0.5;
 
-    return (glyphCol * glyph * fade * lead + tailLin * bloom + headLin * headHalo) * depth;
+    return (glyphCol * glyph * (1.0 - 0.2 * min(SOFTNESS, 1.0)) * fade * lead + tailLin * bloom + headLin * headHalo) * depth;
 }
 // ------------------------------------------------------------------ cursor trail (from cursor-trail.glsl)
 float easeOutCubic(float t) {

@@ -67,8 +67,14 @@ def _edge_shot(url, out, w, h):
         raise RuntimeError(f"no screenshot for {url}")
 
 
+# sahaj-b cursor shaders overload built-ins (normalize) and use non-constant globals: fine in desktop GLSL 4.30,
+# rejected by WebGL2, so the preview harness cannot render them
+NO_PREVIEW = {"cursor-warp", "cursor-sweep", "cursor-tail", "cursor-sonic-boom", "cursor-ring", "cursor-rect-boom",
+              "cursor-rect-ripple"}
+
+
 def shaders():
-    return sorted(p.stem for p in (ROOT / "shaders").glob("*.glsl"))
+    return sorted(p.stem for p in (ROOT / "shaders").glob("*.glsl") if p.stem not in NO_PREVIEW)
 
 
 def shots(base):

@@ -2,12 +2,14 @@
 // subtle bottom spectrum pulse behind the terminal text (only on the plain background), plus cursor-trail.
 // Anti-aliased: trace thickness is measured perpendicular to the curve (steep parts no longer thin out or
 // alias), meter cells and bar edges are pixel-wide smooth, bars get a soft glow.
+// Soft look (SOFTNESS): ribbons, sheen and meter bars are wide and blurred like out-of-focus scenery.
 // Needs custom-shader-animation = true.
 
 // ---- soundwaves
 const float WAVE_OPACITY = 0.12; // overall wave & spectrum brightness (0 = off)
 const float WAVE_SPEED = 0.85;   // harmonic modulation speed
 const float SPECTRUM = 0.55;     // subtle analyzer bar glow along bottom edge (0 = off)
+const float SOFTNESS = 1.0;      // 0 = crisp, higher = softer, more out of focus
 
 // ---- cursor trail
 const float LEAD = 0.08;
@@ -49,14 +51,15 @@ vec3 soundwaves(vec2 fragCoord, vec2 uv) {
         float yWave = baseLine + amp * harmonicWave(uv.x, t, 5.2 + fi * 1.35, fi * 1.57);
 
         float px = 1.0 / iResolution.y;
+        float sh = (2.0 + 5.0 * SOFTNESS) * px; // sheen blur
         // perpendicular distance: divide vertical gap by sqrt(1 + slope^2) (slope in height units)
         float aspect = iResolution.x / iResolution.y;
         float ex = px / aspect;
         float yNext = baseLine + amp * harmonicWave(uv.x + ex, t, 5.2 + fi * 1.35, fi * 1.57);
         float slope = (yNext - yWave) / px;
         float dy = abs(uv.y - yWave) * inversesqrt(1.0 + slope * slope);
-        float core = smoothstep(2.4 * px, 0.0, dy);
-        float glow = (0.0024 / (dy + 0.0035)) * 0.42;
+        float core = smoothstep((2.4 + 6.0 * SOFTNESS) * px, 0.0, dy);
+        float glow = (0.0024 * (1.0 + SOFTNESS) / (dy + 0.0035 * (1.0 + 2.0 * SOFTNESS))) * 0.42;
 
         vec3 tint = sRGBToLinear(PALETTE[i]);
         col += tint * (core * 1.2 + glow);
@@ -65,8 +68,8 @@ vec3 soundwaves(vec2 fragCoord, vec2 uv) {
         if (i > 0) {
             float lo = min(prevY, yWave);
             float hi = max(prevY, yWave);
-            float inside = smoothstep(lo - 2.0 * px, lo + 2.0 * px, uv.y)
-                         * (1.0 - smoothstep(hi - 2.0 * px, hi + 2.0 * px, uv.y));
+            float inside = smoothstep(lo - sh, lo + sh, uv.y)
+                         * (1.0 - smoothstep(hi - sh, hi + sh, uv.y));
             col += tint * inside * 0.14;
         }
         prevY = yWave;
@@ -77,7 +80,7 @@ vec3 soundwaves(vec2 fragCoord, vec2 uv) {
         float bandCount = max(floor(iResolution.x / 22.0), 24.0);
         float bandIdx = floor(uv.x * bandCount);
         float bx = fract(uv.x * bandCount);
-        float barMask = smoothstep(0.08, 0.16, bx) * (1.0 - smoothstep(0.76, 0.84, bx));
+        float barMask = smoothstep(0.08 - 0.06 * SOFTNESS, 0.16 + 0.1 * SOFTNESS, bx) * (1.0 - smoothstep(0.76 - 0.1 * SOFTNESS, 0.84 + 0.06 * SOFTNESS, bx));
 
         float freqNorm = bandIdx / bandCount;
         float energy = 0.35
@@ -89,10 +92,11 @@ vec3 soundwaves(vec2 fragCoord, vec2 uv) {
         // Segmented LED meter cells
         float sf = fract(fragCoord.y / 6.0);
         float seg = smoothstep(0.10, 0.30, sf) * (1.0 - smoothstep(0.90, 1.0, sf)); // no hard wrap edge
+        seg = mix(seg, 0.75, 0.5 * min(SOFTNESS, 1.0)); // blur LED cell gaps
         float pxh = 1.0 / iResolution.y;
-        float lit = (1.0 - smoothstep(barHeight - 1.5 * pxh, barHeight + 1.5 * pxh, uv.y)) * barMask * seg;
+        float lit = (1.0 - smoothstep(barHeight - (1.5 + 4.0 * SOFTNESS) * pxh, barHeight + (1.5 + 4.0 * SOFTNESS) * pxh, uv.y)) * barMask * seg;
         // soft glow just above each bar
-        lit += 0.35 * exp(-max(uv.y - barHeight, 0.0) / 0.012) * barMask * (1.0 - seg * 0.5) * step(0.0, uv.y);
+        lit += 0.35 * exp(-max(uv.y - barHeight, 0.0) / (0.012 * (1.0 + SOFTNESS))) * barMask * (1.0 - seg * 0.5) * step(0.0, uv.y);
         vec3 meterTint = mix(sRGBToLinear(PALETTE[0]), sRGBToLinear(PALETTE[3]), smoothstep(0.03, 0.10, uv.y));
         col += meterTint * lit * SPECTRUM * 0.65;
     }

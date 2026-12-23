@@ -2,6 +2,7 @@
 // stars behind the terminal text (only on the plain background), plus the cursor-trail effect.
 // Anti-aliased: grid lines use analytic pixel footprints (no fwidth, safe across the horizon branch) with
 // a soft glow and moire fade, sun/horizon edges are pixel-wide, sun stripes no longer pop at the 62% cut.
+// Soft look (SOFTNESS): grid lines, sun edge/stripes and horizon line are blurred like out-of-focus scenery.
 // Needs custom-shader-animation = true.
 
 // ---- synthwave scene
@@ -10,6 +11,7 @@ const float GRID_SPEED = 0.55;    // forward scroll speed of the wireframe floor
 const float HORIZON = 0.34;       // vertical horizon position (0..1 from bottom)
 const float SUN_X = 0.68;         // horizontal sun position (offset right to keep left text area calmer)
 const float SUN_RADIUS = 0.19;    // sun radius in screen-height units
+const float SOFTNESS = 1.0;       // 0 = crisp, higher = softer, more out of focus
 
 // ---- cursor trail
 const float LEAD = 0.08;
@@ -35,6 +37,7 @@ vec3 synthwaveScene(vec2 fragCoord, vec2 uv) {
 
     vec3 col = vec3(0.0);
     float px = 1.0 / iResolution.y;
+    float blur = 1.0 + 4.0 * SOFTNESS; // blur width multiplier
 
     // Horizon atmospheric glow
     float hDist = abs(uv.y - HORIZON);
@@ -50,13 +53,13 @@ vec3 synthwaveScene(vec2 fragCoord, vec2 uv) {
             float d = length(fragCoord - starPos);
             float twinkle = 0.55 + 0.45 * sin(iTime * (1.5 + 2.5 * h.y) + h.x * 6.2831853);
             float skyFade = smoothstep(HORIZON + 0.04, HORIZON + 0.28, uv.y);
-            float sd = exp(-d * d / 1.2) + 0.25 * exp(-d / 3.0);
+            float sd = (exp(-d * d / (1.2 + 5.0 * SOFTNESS)) + 0.25 * exp(-d / (3.0 + 3.0 * SOFTNESS))) / (1.0 + 0.6 * SOFTNESS);
             col += sRGBToLinear(vec3(0.75, 0.88, 1.0)) * sd * twinkle * skyFade * 0.9;
         }
 
         // Segmented Outrun sun clipped at the horizon
         float r = length(p);
-        float sunMask = smoothstep(SUN_RADIUS + 1.5 * px, SUN_RADIUS - 1.5 * px, r);
+        float sunMask = smoothstep(SUN_RADIUS + 1.5 * px * blur, SUN_RADIUS - 1.5 * px * blur, r);
         if (sunMask > 0.0) {
             float sy = clamp((p.y + SUN_RADIUS) / (2.0 * SUN_RADIUS), 0.0, 1.0);
             vec3 sunTop = sRGBToLinear(vec3(1.00, 0.86, 0.24));
@@ -68,11 +71,11 @@ vec3 synthwaveScene(vec2 fragCoord, vec2 uv) {
             if (sy < 0.62) {
                 float phase = fract(sy * 9.0 + iTime * 0.18);
                 float gap = mix(0.42, 0.06, sy / 0.62);
-                float aa = 1.5 / max(2.0 * SUN_RADIUS * iResolution.y / 9.0, 1.0); // ~1.5px in phase units
+                float aa = 1.5 * blur / max(2.0 * SUN_RADIUS * iResolution.y / 9.0, 1.0); // ~1.5px in phase units
                 stripeMask = smoothstep(gap - aa, gap + aa, phase) * (1.0 - smoothstep(1.0 - aa, 1.0, phase));
                 stripeMask = mix(stripeMask, 1.0, smoothstep(0.54, 0.62, sy)); // fade out, no pop at the cut
             }
-            col += sunCol * sunMask * stripeMask * 1.15;
+            col += sunCol * sunMask * stripeMask * (1.15 + 0.45 * SOFTNESS);
         }
         // Soft sun halo
         col += sRGBToLinear(vec3(1.00, 0.22, 0.55)) * exp(-max(r - SUN_RADIUS * 0.6, 0.0) * 9.0) * 0.28;
@@ -88,14 +91,14 @@ vec3 synthwaveScene(vec2 fragCoord, vec2 uv) {
         float fwX = 1.35 * (z * px + abs(uv.x - 0.5) * aspect * fwY);
         vec2 fw = max(vec2(fwX, fwY), vec2(0.001));
         vec2 gridDist = abs(fract(gridUV - 0.5) - 0.5) / fw;
-        vec2 lineXY = (1.0 - smoothstep(0.3, 1.4, gridDist) + 0.22 * (1.0 - smoothstep(0.0, 4.0, gridDist)))
+        vec2 lineXY = (1.0 - smoothstep(0.3, 1.4 + 2.0 * SOFTNESS, gridDist) + (0.22 + 0.12 * SOFTNESS) * (1.0 - smoothstep(0.0, 4.0 + 8.0 * SOFTNESS, gridDist)))
                     * (1.0 - smoothstep(0.25, 0.5, fw)); // fade lines denser than ~2px (moire)
         float line = min(max(lineXY.x, lineXY.y), 1.0);
 
         // Fade near horizon to prevent moire, and gently fade at bottom edge
         float fog = smoothstep(0.004, 0.075, dy) * (0.45 + 0.55 * smoothstep(0.0, 0.22, uv.y));
         vec3 gridColor = mix(sRGBToLinear(vec3(0.12, 0.88, 1.00)), sRGBToLinear(vec3(1.00, 0.18, 0.68)), smoothstep(0.0, 0.26, dy));
-        col += gridColor * line * fog * 1.25;
+        col += gridColor * line * fog * (1.25 + 0.35 * SOFTNESS);
 
         // Subtle reflection of the sun on the glossy floor
         float sunRefl = exp(-abs(uv.x - SUN_X) * aspect * 4.5) * exp(-dy * 6.0);
@@ -103,7 +106,7 @@ vec3 synthwaveScene(vec2 fragCoord, vec2 uv) {
     }
 
     // Crisp neon horizon laser line
-    col += sRGBToLinear(vec3(0.55, 0.95, 1.00)) * smoothstep(2.0 * px, 0.0, hDist) * 0.85;
+    col += sRGBToLinear(vec3(0.55, 0.95, 1.00)) * smoothstep(2.0 * px * blur, 0.0, hDist) * 0.85 / (1.0 + 0.5 * SOFTNESS);
     return col;
 }
 

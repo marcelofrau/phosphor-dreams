@@ -1,6 +1,5 @@
-// Trail + Starfield Dark + CRT (animated): 4-layer 3D parallax space starfield with diffraction glints,
-// a subdued nebula behind terminal text, cursor trail, and CRT scanlines/phosphor/vignette.
-// The dark space treatment preserves text contrast while retaining visible foreground stars.
+// Trail + Starfield Dark (animated): the 4-layer 3D parallax starfield with dimmer stars and a subdued nebula,
+// so text keeps more contrast, plus cursor trail. Turn on CRT in the editor for the old starfield-crt look.
 // Needs custom-shader-animation = true.
 
 // ---- starfield & nebula
@@ -15,14 +14,6 @@ const float TRAIL_OPACITY = 0.8;
 const float TAIL_FADE = 0.75;
 const float SHUTTER = 1.0 / 60.0;
 const int SAMPLES = 6;
-
-// ---- CRT
-const float SCANLINE = 0.18;
-const float PITCH = 3.0;
-const float MASK = 0.03;
-const float FRINGE = 0.45;
-const float VIGNETTE = 0.18;
-const float BRIGHTNESS = 1.05;
 
 vec3 sRGBToLinear(vec3 c) {
     return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
@@ -152,9 +143,8 @@ vec3 cursorTrail(vec3 color, vec2 fragCoord) {
 // ------------------------------------------------------------------ main
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     vec2 uv = fragCoord / iResolution.xy;
-    vec2 shift = vec2(FRINGE, 0.0) / iResolution.xy;
     vec4 base = texture(iChannel0, uv);
-    vec3 c = vec3(texture(iChannel0, uv + shift).r, base.g, texture(iChannel0, uv - shift).b);
+    vec3 c = base.rgb;
 
     float onBackground = 1.0 - smoothstep(0.01, 0.06, distance(base.rgb, sRGBToLinear(iBackgroundColor.rgb)));
 
@@ -165,13 +155,5 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
 
     vec3 space = nebulaVeil(uv) * NEBULA + stars * STAR_BRIGHTNESS;
     c += space * onBackground;
-    c = cursorTrail(c, fragCoord);
-
-    float scan = 1.0 - SCANLINE * (0.5 + 0.5 * cos(6.2831853 * fragCoord.y / PITCH));
-    float stripe = mod(floor(fragCoord.x), 3.0);
-    vec3 mask = vec3(1.0) - MASK * vec3(stripe != 0.0, stripe != 1.0, stripe != 2.0);
-    vec2 d = uv - 0.5;
-    float vignette = 1.0 - VIGNETTE * 2.0 * dot(d, d);
-
-    fragColor = vec4(c * scan * mask * vignette * BRIGHTNESS, base.a);
+    fragColor = vec4(cursorTrail(c, fragCoord), base.a);
 }

@@ -1,11 +1,11 @@
-// Trail + aurora + CRT (animated): the cursor-trail effect, slow colored light drifting behind the text
-// (only on the plain background) and flat CRT scanlines on top.
+// Trail + bokeh (animated): the cursor-trail effect and soft blurred lights drifting slowly behind the
+// text (only on the plain background). Set BOKEH_SPEED = 0 to freeze the lights; turn on CRT in the editor for scanlines.
 // Needs custom-shader-animation = true, which makes Noctty redraw continuously (more GPU use).
-// Quality: a tiny static dither on the aurora hides 8-bit banding in the dark gradient.
 
-// ---- aurora
-const float AURORA = 0.14;       // brightness of the aurora (0 = off)
-const float AURORA_SPEED = 0.12; // drift speed (0 = frozen)
+// ---- bokeh (a few big blurred blobs of light)
+const float BOKEH = 0.11;        // brightness of the lights (0 = off)
+const float BOKEH_SPEED = 0.6;   // drift and breathing speed (0 = frozen)
+const float DENSITY = 0.5;       // share of grid cells that hold a light, 0..1
 const vec3 TEAL = vec3(0.10, 0.80, 0.70);
 const vec3 PURPLE = vec3(0.55, 0.30, 0.90);
 const vec3 BLUE = vec3(0.20, 0.45, 1.00);
@@ -19,16 +19,14 @@ const float TAIL_FADE = 0.75;
 const float SHUTTER = 1.0 / 60.0;
 const int SAMPLES = 6;
 
-// ---- CRT
-const float SCANLINE = 0.22;     // darkness of the gaps between lines (0 = off)
-const float PITCH = 3.0;         // pixels per scanline
-const float MASK = 0.04;         // red/green/blue stripe strength (0 = off)
-const float FRINGE = 0.6;        // pixels of red/blue color shift (0 = off)
-const float VIGNETTE = 0.28;     // darkening towards the corners (0 = off)
-const float BRIGHTNESS = 1.07;   // makes up for the light the CRT part takes away
-
 vec3 sRGBToLinear(vec3 c) {
     return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
+}
+
+// ------------------------------------------------------------------ bokeh
+vec3 hash3(vec2 p) {
+    vec3 q = vec3(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)), dot(p, vec2(419.2, 371.9)));
+    return fract(sin(q) * 43758.5453);
 }
 
 // Static blue-ish noise (interleaved gradient noise), -0.5..0.5: breaks up 8-bit banding in the dark gradients.
@@ -36,18 +34,32 @@ float dither(vec2 p) {
     return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))) - 0.5;
 }
 
-// ------------------------------------------------------------------ aurora
-vec3 aurora(vec2 uv) {
-    float aspect = iResolution.x / iResolution.y;
-    vec2 p = vec2(uv.x * aspect, uv.y);
-    float t = iTime * AURORA_SPEED;
-    float w1 = sin(p.x * 3.0 + t * 2.0 + sin(p.y * 2.0 + t));
-    float w2 = sin(p.x * 5.0 - t * 1.5 + p.y * 3.0);
-    float w3 = sin(length(p - vec2(aspect * 0.5, 0.5)) * 4.0 - t * 2.0);
-    vec3 light = sRGBToLinear(TEAL) * (0.5 + 0.5 * w1)
-               + sRGBToLinear(PURPLE) * (0.5 + 0.5 * w2)
-               + sRGBToLinear(BLUE) * (0.5 + 0.5 * w3);
-    return light * (1.0 / 3.0) * mix(0.55, 1.0, uv.y);  // a little brighter towards the top
+vec3 pickColor(float h) {
+    if (h < 0.34) return TEAL;
+    if (h < 0.67) return PURPLE;
+    return BLUE;
+}
+
+// One layer of blurred blobs on a slowly drifting grid: a smooth falloff, no hard edge.
+vec3 bokehLayer(vec2 p, float cell, float radius, vec2 velocity, float t, float seed) {
+    vec2 field = p + velocity * t;
+    vec2 id = floor(field / cell);
+    vec3 light = vec3(0.0);
+    for (int j = -1; j <= 1; j++) {
+        for (int i = -1; i <= 1; i++) {
+            vec2 g = id + vec2(float(i), float(j));
+            vec3 h = hash3(g + seed);
+            if (h.x > DENSITY) continue;
+            vec2 center = (g + 0.2 + 0.6 * h.yz) * cell;
+            float r = radius * (0.7 + 0.6 * fract(h.x * 7.31 + h.y * 3.17));
+            float blob = 1.0 - smoothstep(0.0, 1.0, length(field - center) / r);  // (reversed-edge smoothstep is undefined)
+            blob *= blob;
+            if (blob <= 0.0) continue;
+            float breathe = 0.85 + 0.15 * sin(t * (0.4 + 0.8 * h.y) + 6.2831853 * h.z);
+            light += sRGBToLinear(pickColor(fract(h.z * 3.7 + h.x))) * blob * breathe;
+        }
+    }
+    return light;
 }
 
 // ------------------------------------------------------------------ cursor trail (from cursor-trail.glsl)
@@ -123,21 +135,15 @@ vec3 cursorTrail(vec3 color, vec2 fragCoord) {
 // ------------------------------------------------------------------ main
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     vec2 uv = fragCoord / iResolution.xy;
-    vec2 shift = vec2(FRINGE, 0.0) / iResolution.xy;
     vec4 center = texture(iChannel0, uv);
-    vec3 c = vec3(texture(iChannel0, uv + shift).r, center.g, texture(iChannel0, uv - shift).b);
+    vec3 c = center.rgb;
 
-    // aurora only where the plain background shows, so text and colored cells stay crisp
+    // bokeh only where the plain background shows, so text and colored cells stay crisp
     float onBackground = 1.0 - smoothstep(0.01, 0.06, distance(center.rgb, sRGBToLinear(iBackgroundColor.rgb)));
-    c += (aurora(uv) * AURORA + dither(fragCoord) * DITHER) * onBackground;
+    float t = iTime * BOKEH_SPEED;
+    vec3 light = bokehLayer(fragCoord, 260.0, 90.0, vec2(4.0, 7.0), t, 1.0)
+               + bokehLayer(fragCoord, 150.0, 52.0, vec2(-7.0, 12.0), t, 2.0);
+    c += (light * BOKEH * mix(0.7, 1.0, uv.y) + dither(fragCoord) * DITHER) * onBackground;
 
-    c = cursorTrail(c, fragCoord);
-
-    float scan = 1.0 - SCANLINE * (0.5 + 0.5 * cos(6.2831853 * fragCoord.y / PITCH));
-    float stripe = mod(floor(fragCoord.x), 3.0);
-    vec3 mask = vec3(1.0) - MASK * vec3(stripe != 0.0, stripe != 1.0, stripe != 2.0);
-    vec2 d = uv - 0.5;
-    float vignette = 1.0 - VIGNETTE * 2.0 * dot(d, d);
-
-    fragColor = vec4(c * scan * mask * vignette * BRIGHTNESS, center.a);
+    fragColor = vec4(cursorTrail(c, fragCoord), center.a);
 }

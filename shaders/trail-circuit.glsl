@@ -2,12 +2,14 @@
 // background): faint emerald Manhattan traces with 45-degree links and solder pads, plus slow glowing data
 // pulses (cyan or amber, with a fading tail) travelling along them, plus cursor-trail.
 // Traces are derived per grid cell from a hash of the shared lattice nodes, so neighbouring cells always connect.
+// Soft look (SOFTNESS): traces, pads and pulses are blurred like out-of-focus scenery behind glass.
 // Needs custom-shader-animation = true.
 
 // ---- circuit board
 const float SCENE_OPACITY = 1.0;  // overall brightness on background (0 = off)
 const float PULSE_SPEED = 1.0;    // data pulse speed multiplier (0 = frozen)
 const float CELL_SIZE = 56.0;     // grid cell size in px
+const float SOFTNESS = 1.0;      // 0 = crisp, higher = softer, more out of focus
 const float TRACE_WIDTH = 1.7;    // trace width in px
 const float PAD_SIZE = 3.4;       // solder pad / via radius in px (0 = no pads)
 const float TRACE_DENSITY = 0.55; // chance that a grid edge carries a trace (0 = empty board)
@@ -54,7 +56,7 @@ vec3 edgeLight(vec2 p, vec2 a, vec2 b, vec2 id, float salt, float presence) {
     float s = clamp(dot(p - a, ab) / dot(ab, ab), 0.0, 1.0);
     float d = length(p - a - ab * s);
     float hw = TRACE_WIDTH * 0.5;
-    float line = 1.0 - smoothstep(hw - 0.5, hw + 0.75, d);
+    float line = (1.0 - smoothstep(hw - 0.5, hw + 0.75 + 2.5 * SOFTNESS, d)) * (1.0 - 0.3 * min(SOFTNESS, 1.0));
     vec3 col = sRGBToLinear(TRACE_COLOR) * 0.16 * line;
 
     vec3 g = hash3(id + salt + 13.1);
@@ -62,8 +64,8 @@ vec3 edgeLight(vec2 p, vec2 a, vec2 b, vec2 id, float salt, float presence) {
         float head = headPos(id, salt);
         float prog = g.x > 0.5 ? 1.0 - s : s;
         float pu = pulseShape(head, prog);
-        float core = 1.0 - smoothstep(hw * 0.5, hw + 1.0, d);
-        float halo = exp(-d * 0.55) * 0.35;
+        float core = 1.0 - smoothstep(hw * 0.5, hw + 1.0 + 2.5 * SOFTNESS, d);
+        float halo = exp(-d * 0.55 / (1.0 + 0.6 * SOFTNESS)) * 0.35;
         vec3 pc = sRGBToLinear(g.y < 0.65 ? PULSE_COLOR : PULSE_COLOR2);
         col += pc * pu * (core * 0.95 + halo * 0.6);
     }
@@ -78,8 +80,8 @@ vec3 padLight(vec2 p, vec2 n) {
 
     float d = length(p - n * CELL_SIZE);
     float r = PAD_SIZE * (0.8 + 0.4 * hp.y);
-    float disc = 1.0 - smoothstep(r - 0.7, r + 0.7, d);
-    float hole = 1.0 - smoothstep(r * 0.38 - 0.7, r * 0.38 + 0.7, d);
+    float disc = 1.0 - smoothstep(r - 0.7 - 1.0 * SOFTNESS, r + 0.7 + 2.0 * SOFTNESS, d);
+    float hole = 1.0 - smoothstep(r * 0.38 - 0.7 - 1.0 * SOFTNESS, r * 0.38 + 0.7 + 2.0 * SOFTNESS, d);
     float ring = disc - hole * 0.8;
     vec3 col = sRGBToLinear(TRACE_COLOR) * 0.30 * ring;
 

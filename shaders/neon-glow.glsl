@@ -1,5 +1,6 @@
 // Neon glow: a soft bloom around bright text, tinted by the color of the text itself.
-// Works on the whole screen and does not need animation. Tune the constants below.
+// A post effect: chain it after any scene. Works on the whole screen and does not need animation.
+// Tune the constants below.
 
 const float THRESHOLD = 0.10;  // linear luminance where a pixel starts to glow (lower = more glow)
 const float GAIN = 1.2;        // glow brightness (0 = off)

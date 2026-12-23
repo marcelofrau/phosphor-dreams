@@ -1,13 +1,13 @@
 // CRT-lite: scanlines, phosphor stripes, a faint color fringe and a vignette.
-// Flat on purpose (no screen curvature), so text and mouse selection stay where they look.
+// A post effect: chain it after any scene (the editor's Post effects switch does that). Flat on purpose (no screen curvature), so text and mouse selection stay where they look.
 
-const float SCANLINE = 0.26;  // how dark the gaps between lines get (0 = off)
+const float SCANLINE = 0.22;  // how dark the gaps between lines get (0 = off)
 const float PITCH = 3.0;      // pixels per scanline
-const float MASK = 0.05;      // red/green/blue stripe strength (0 = off)
-const float FRINGE = 0.7;     // pixels of red/blue color shift (0 = off)
-const float VIGNETTE = 0.30;  // darkening towards the corners (0 = off)
+const float MASK = 0.04;      // red/green/blue stripe strength (0 = off)
+const float FRINGE = 0.6;     // pixels of red/blue color shift (0 = off)
+const float VIGNETTE = 0.28;  // darkening towards the corners (0 = off)
 const float FLICKER = 0.0;    // try 0.01 for a faint flicker; it needs custom-shader-animation = true
-const float BRIGHTNESS = 1.08;  // makes up for the light the scanlines and vignette take away
+const float BRIGHTNESS = 1.07;  // makes up for the light the scanlines and vignette take away
 
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     vec2 uv = fragCoord / iResolution.xy;

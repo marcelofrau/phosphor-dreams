@@ -1,6 +1,7 @@
 // Trail + Lava Lamp (animated): slow retro lava lamp behind the terminal text (only on the plain background):
 // soft magenta-to-orange metaballs that rise, stretch, merge and sink over a faint purple glow heated from the
 // bottom, plus cursor-trail. Blobs are a field sum with a soft threshold and a slightly brighter rim.
+// Soft look (SOFTNESS): wide blob edge falloff and a faint halo, like an out-of-focus lamp behind glass.
 // Needs custom-shader-animation = true.
 
 // ---- lava lamp
@@ -8,6 +9,7 @@ const float SCENE_OPACITY = 0.26; // overall brightness on background (0 = off)
 const float SPEED = 1.0;          // motion speed multiplier
 const int BLOB_COUNT = 8;         // number of blobs (max 12)
 const float BLOB_SIZE = 1.0;      // blob radius multiplier
+const float SOFTNESS = 1.0;       // 0 = crisp, higher = softer, more out of focus
 const float GLOW = 0.5;           // purple ambient glow and bottom heater (0 = off)
 const float RIM = 0.45;           // brighter edge of the blobs, fake subsurface glow (0 = off)
 const float DITHER = 0.002;       // noise that hides banding in the dark gradients (0 = off)
@@ -85,8 +87,8 @@ vec3 lavaScene(vec2 uv, vec2 fragCoord) {
     float heat;
     float f = lavaField(p, heat);
     const float T = 0.5;
-    float inside = smoothstep(T - 0.12, T + 0.12, f);
-    float rim = exp(-pow((f - T - 0.12) / 0.2, 2.0)) * inside;
+    float inside = smoothstep(T - 0.12 - 0.3 * SOFTNESS, T + 0.12 + 0.2 * SOFTNESS, f);
+    float rim = exp(-pow((f - T - 0.12) / (0.2 * (1.0 + SOFTNESS)), 2.0)) * inside;
 
     float g = clamp(mix(heat, uv.y, 0.4), 0.0, 1.0);
     vec3 blob = mix(sRGBToLinear(BLOB_COLOR_LOW), sRGBToLinear(BLOB_COLOR_HIGH), g);
@@ -94,6 +96,7 @@ vec3 lavaScene(vec2 uv, vec2 fragCoord) {
     blob += blob * rim * RIM * 1.4;
 
     col = mix(col, blob, inside * 0.9);
+    col += blob * smoothstep(0.1, T, f) * 0.15 * SOFTNESS; // faint halo around the blobs
     return col;
 }
 

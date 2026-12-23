@@ -64,11 +64,44 @@ Get-ChildItem -LiteralPath (Join-Path $packageRoot 'themes') -File |
 Get-ChildItem -LiteralPath (Join-Path $packageRoot 'shaders') -File |
     Copy-Item -Destination $shadersDir -Force
 
+# Shaders merged away: CRT is now crt-lite.glsl chained after the scene (the editor's CRT switch)
+$retiredShaders = @{
+    'aurora-bg.glsl'                 = @('trail-aurora.glsl')
+    'trail-aurora-crt.glsl'          = @('trail-aurora.glsl', 'crt-lite.glsl')
+    'trail-flying-toasters-crt.glsl' = @('trail-flying-toasters.glsl', 'crt-lite.glsl')
+    'trail-bokeh-crt.glsl'           = @('trail-bokeh.glsl', 'crt-lite.glsl')
+    'crt-bokeh-static.glsl'          = @('trail-bokeh.glsl', 'crt-lite.glsl')
+    'trail-starfield-crt.glsl'       = @('trail-starfield-dark.glsl', 'crt-lite.glsl')
+}
+foreach ($name in $retiredShaders.Keys) {
+    Remove-Item -LiteralPath (Join-Path $shadersDir $name) -ErrorAction SilentlyContinue  # the backup above keeps a copy
+}
+
 $existingConfig = Test-Path -LiteralPath $configPath -PathType Leaf
 if ($existingConfig) {
     $config = Get-Content -LiteralPath $configPath -Raw -Encoding UTF8
     Write-Host 'Existing config preserved; installed only packaged themes and shaders.'
     $configChanged = $false
+    # Point custom-shader lines that name a retired shader at its replacement
+    $newline = if ($config.Contains("`r`n")) { "`r`n" } else { "`n" }
+    $migrated = foreach ($line in ($config -split "\r?\n")) {
+        if ($line -match '^custom-shader\s*=\s*"?(.*?)"?\s*$' -and $retiredShaders.ContainsKey((Split-Path $Matches[1] -Leaf))) {
+            $folder = Split-Path $Matches[1] -Parent
+            $retiredShaders[(Split-Path $Matches[1] -Leaf)] | ForEach-Object { 'custom-shader = ' + (Join-Path $folder $_) }
+        } else { $line }
+    }
+    $crtLines = @($migrated | Where-Object { $_ -match '^custom-shader\s*=.*crt-lite\.glsl"?\s*$' })
+    if ($crtLines.Count -gt 1) {  # keep one CRT pass, after the other shaders
+        $index = [array]::LastIndexOf($migrated, $crtLines[-1])
+        $migrated = for ($i = 0; $i -lt $migrated.Count; $i++) { if ($i -eq $index -or $crtLines -notcontains $migrated[$i]) { $migrated[$i] } }
+    }
+    $migratedText = $migrated -join $newline
+    if ($migratedText -ne $config) {
+        # every replacement scene is animated
+        $config = $migratedText -replace '(?m)^custom-shader-animation\s*=\s*false\s*$', 'custom-shader-animation = true'
+        Set-Content -LiteralPath $configPath -Value $config -Encoding utf8NoBOM -NoNewline
+        Write-Host 'Replaced retired shaders in the config (CRT variants now use crt-lite.glsl).'
+    }
 } else {
     $config = Get-Content -LiteralPath (Join-Path $packageRoot 'config.ghostty') -Raw -Encoding UTF8
     $configChanged = $true

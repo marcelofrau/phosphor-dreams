@@ -1,15 +1,17 @@
 // Trail + Caustics (animated): looking up from the bottom of a calm pool, drifting caustic light networks,
 // faint slanted god rays and a few wobbling bubbles over a deep teal-to-navy tint behind the terminal text
 // (only on the plain background), plus cursor-trail. Lines are >= ~2px wide and smooth, so nothing shimmers.
+// Soft look (SOFTNESS): caustic lines and bubbles are widened and blurred like out-of-focus scenery.
 // Needs custom-shader-animation = true.
 
 // ---- water scene
-const float SCENE_OPACITY = 0.55;   // overall brightness on background (0 = off)
+const float SCENE_OPACITY = 0.36;   // overall brightness on background (0 = off)
 const float SPEED = 1.0;            // animation speed multiplier
 const float CAUSTICS = 0.20;        // caustic light network strength (0 = off)
 const float RAYS = 0.14;            // slanted god-ray strength (0 = off)
 const float BUBBLES = 0.7;          // rising bubble strength (0 = off)
 const float DEPTH_TINT = 0.05;      // teal-to-navy depth gradient strength (0 = off)
+const float SOFTNESS = 1.0;        // 0 = crisp, higher = softer, more out of focus
 const float CAUSTIC_SCALE = 130.0;  // caustic cell size in pixels
 const vec3 WATER_COLOR = vec3(0.20, 0.80, 0.85); // light color of caustics, rays and bubbles
 
@@ -48,8 +50,8 @@ float causticLayer(vec2 p, float cell, float t, float seed) {
         }
     }
     float edge = (f2 - f1) * cell; // approx distance to border in pixels
-    float line = 1.0 - smoothstep(0.0, 4.5, edge);
-    return line * line;
+    float line = 1.0 - smoothstep(0.0, 4.5 + 9.0 * SOFTNESS, edge);
+    return mix(line * line, line, min(SOFTNESS, 1.0)) * 0.42;
 }
 
 float caustics(vec2 p, float t) {
@@ -77,9 +79,9 @@ float bubbles(vec2 fc, float t) {
     float y = mod(h.x * span + t * (14.0 + 14.0 * h.y), span) - 20.0;
     float x = (col + 0.25 + 0.5 * h.y) * COL + 7.0 * sin(t * 0.9 + h.x * 20.0 + y * 0.03);
     float d = length(fc - vec2(x, y));
-    float rim = exp(-(d - r) * (d - r) / 1.6);
-    float fill = (1.0 - smoothstep(r - 1.0, r + 1.0, d)) * 0.12;
-    float shine = exp(-length(fc - vec2(x - r * 0.35, y + r * 0.35)) * 0.9) * 0.5;
+    float rim = exp(-(d - r) * (d - r) / (1.6 + 5.0 * SOFTNESS)) / (1.0 + 0.5 * SOFTNESS);
+    float fill = (1.0 - smoothstep(r - 1.0 - 2.0 * SOFTNESS, r + 1.0 + 2.0 * SOFTNESS, d)) * 0.12;
+    float shine = exp(-length(fc - vec2(x - r * 0.35, y + r * 0.35)) * 0.9 / (1.0 + 0.6 * SOFTNESS)) * 0.5;
     return rim * 0.8 + fill + shine;
 }
 

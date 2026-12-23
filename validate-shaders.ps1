@@ -1,10 +1,11 @@
 #Requires -Version 7
 # Compile-checks Noctty/Ghostty shaders with glslang (scoop install glslang).
 # Wraps each file in the Shadertoy-style prelude Ghostty adds, so mainImage() shaders compile as-is.
-param([Parameter(ValueFromRemainingArguments)][string[]]$Name)
+# -Dir checks another folder (e.g. shaders fetched by tools/fetch-ghostty-shaders.ps1)
+param([string]$Dir = (Join-Path $PSScriptRoot 'shaders'), [Parameter(ValueFromRemainingArguments)][string[]]$Name)
 
 $env:PATH += ";$env:USERPROFILE\scoop\apps\glslang\current\bin"
-$dir = Join-Path $PSScriptRoot 'shaders'
+$dir = $Dir
 $files = if ($Name) { $Name | ForEach-Object { Get-Item (Join-Path $dir $_) } } else { Get-ChildItem $dir -Filter *.glsl }
 
 $prelude = @'
